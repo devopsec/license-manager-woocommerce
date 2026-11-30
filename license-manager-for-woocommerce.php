@@ -35,7 +35,7 @@ if (!defined('LMFWC_PLUGIN_URL')) {
 
 // Define LMFWC_VERSION.
 if (!defined('LMFWC_VERSION')) {
-    define('LMFWC_VERSION', '3.0.6');
+    define('LMFWC_VERSION', '3.0.7');
 }
 add_action( 'before_woocommerce_init', function () {
     if ( class_exists( \Automattic\WooCommerce\Utilities\FeaturesUtil::class ) ) {

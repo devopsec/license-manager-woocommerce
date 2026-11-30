@@ -1,3 +1,8 @@
+##### Unreleased
+- Removed - Freemius SDK integration.
+- Fixed - My Account license list shows every license owned by the customer, including licenses without an order or a product.
+- Fixed - Plugin version constant did not match the plugin header.
+
 ##### 3.0.7 - 2024-03-20
 - Added - Support for license tagging.
 - Added - Support for generating licenses with tags.

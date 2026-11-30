@@ -16,6 +16,7 @@ The **License Manager for WooCommerce** allows you to easily sell and manage all
 
 #### Key features
 
+* Tag license keys, and let generators tag the license keys they create
 * Display the license keys section inside WooCommerce ‘s My Account Page
 * Allow users to activate/deactivate their license keys
 * Allow users to download license certificates 
@@ -71,16 +72,11 @@ Few features like user license display on account page and license certification
 
 #### Manual installation
 
-1. Upload the plugin files to the `/wp-content/plugins/license-manager-for-woocommerce` directory, or install the plugin through the WordPress *Plugins* page directly.
+1. Upload the plugin files to the `/wp-content/plugins/license-manager-for-woocommerce` directory.
 1. Activate the plugin through the *Plugins* page in WordPress.
-1. Use the *License Manager* → *Settings* page to configure the plugin.
+1. Use the *WooCommerce* → *Settings* → *License Manager* tab to configure the plugin.
 
-#### Installation through WordPress
-
-1. Open up your WordPress Dashboard and navigate to the *Plugins* page.
-1. Click on *Add new*
-1. In the search bar type "License Manager for WooCommerce"
-1. Select this plugin and click on *Install now*
+This fork is not published in the WordPress plugin directory. Installing "License Manager for WooCommerce" from the *Add new* plugin screen installs the upstream plugin, not this fork.
 
 #### Important
 
@@ -122,7 +118,7 @@ Of course! The plugin comes with REST API routes which allow you to activate, de
 
 == Changelog ==
 
-[See changelog for all versions](https://raw.githubusercontent.com/wpexpertsio/license-manager-woocommerce/main/CHANGELOG.md).
+[See changelog for all versions](https://github.com/devopsec/license-manager-woocommerce/blob/main/CHANGELOG.md).
 
 == Upgrade Notice ==
 = 3.0.7 =

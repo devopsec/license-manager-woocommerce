@@ -1,7 +1,13 @@
-![License Manager for WooCommerce](https://ps.w.org/license-manager-for-woocommerce/assets/banner-772x250.jpg)
+# License Manager for WooCommerce (fork) #
 
 ## Description ##
 The License Manager for WooCommerce allows you to easily sell and manage Digital License Keys. With features like the bulk importer, automatic delivery, automatic stock management, and database encryption, your business will now run easier than ever.
+
+This repository is a fork of [wpexpertsio/license-manager-woocommerce](https://github.com/wpexpertsio/license-manager-woocommerce). It follows the upstream releases and differs from them in the following ways:
+
+* The Freemius SDK integration is removed.
+* Licenses and generators support tags (see [License tags](#license-tags)).
+* The *My Account* license list shows every license owned by the customer, including licenses without an order or a product.
 
 ## Features ##
 * Automatically sell and deliver license keys through WooCommerce
@@ -14,13 +20,42 @@ The License Manager for WooCommerce allows you to easily sell and manage Digital
 * Manage the status of your license keys
 * Create license key generators with custom parameters
 * Assign a generator to one (or more!) WooCommerce product(s), these products then automatically create a license key whenever they are sold.
+* Tag license keys, and let generators tag the license keys they create
+* Let customers view their license keys, activations and license certificates on the *My Account* page
+
+## Requirements ##
+* WordPress 4.7 or newer
+* WooCommerce 5.0 or newer
+* PHP 7.0 or newer with the `openssl` and `json` extensions
+* MySQL 5.7.8 / MariaDB 10.2.7 or newer (the generators table uses a `JSON` column)
+
+## Installation ##
+1. Copy or clone this repository to `wp-content/plugins/license-manager-for-woocommerce`.
+1. Activate the plugin through the *Plugins* page in WordPress.
+1. Configure the plugin on the *WooCommerce* → *Settings* → *License Manager* tab.
+
+The Composer dependencies are committed in `vendor/`, so no build step is needed. License keys, generators and activations are managed from the *License Keys*, *Generators* and *Activations* pages in the *WooCommerce* menu.
+
+## License tags ##
+A license key can carry any number of free-text tags. Tags are stored in the license meta table under the `license_tag` meta key.
+
+* Tags are entered as a comma separated list when adding, editing or importing license keys.
+* A generator can define tags, which are applied to every license key it creates.
+* The license key list shows the tags of each license key and can be filtered by tag.
+* The REST API returns the tags of a license key in the `tags` field.
+
+## Database ##
+The plugin creates the tables `lmfwc_licenses`, `lmfwc_generators`, `lmfwc_api_keys`, `lmfwc_licenses_meta` and `lmfwc_activations` (prefixed with the WordPress table prefix). The schema version is stored in the `lmfwc_db_version` option; the scripts in `migrations/` are applied automatically when the stored version is lower than the version of the installed plugin.
 
 ## API Documentation ##
-The plugin also offers additional endpoints for manipulating licenses and generator resources. These routes are authorized via API keys (generated through the plugin settings) and accessed via the WordPress API. An extensive [API documentation](https://www.licensemanager.at/docs/rest-api/getting-started/api-keys) is also available.
+The plugin also offers additional endpoints for manipulating licenses and generator resources. These routes are authorized via API keys (generated through the plugin settings) and accessed via the WordPress API. The upstream [API documentation](https://www.licensemanager.at/docs/rest-api/getting-started/api-keys) applies to this fork as well.
 
 ## Important Notice ##
 The plugin will create two files inside the wp-content/uploads/lmfwc-files folder. These files (defuse.txt and secret.txt) contain cryptographic secrets which are automatically generated if they don’t exist. These cryptographic secrets are used to encrypt, decrypt and hash your license keys. Once they are generated please back them up somewhere safe. In case you lose these two files your encrypted license keys inside the database will remain forever lost!
 
+## Changelog ##
+See [CHANGELOG.md](CHANGELOG.md).
+
 ## Contribute ##
-* Helping users resolve issues realated to the plugin on WordPress.org support as contribution will be appreciated the most
-* Before making a huge contribution in code please contact us once to discuss the road map and code related guidelines
+* Report bugs and propose changes through the issues and pull requests of this repository.
+* Changes that are not specific to this fork are best contributed to the upstream project.
