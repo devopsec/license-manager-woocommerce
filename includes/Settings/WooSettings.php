@@ -194,6 +194,14 @@ class WooSettings
             'lmfwc_license_key_delivery',
             'license_key_delivery_section'
         );
+
+        add_settings_field(
+            'lmfwc_renew_licenses_in_place',
+            __('Subscription renewals', 'license-manager-for-woocommerce'),
+            array($this, 'fieldRenewLicensesInPlace'),
+            'lmfwc_license_key_delivery',
+            'license_key_delivery_section'
+        );
     }
 
     /**
@@ -245,6 +253,38 @@ class WooSettings
     }
 
    
+    /**
+     * Callback for the "lmfwc_renew_licenses_in_place" field.
+     *
+     * @return void
+     */
+    public function fieldRenewLicensesInPlace()
+    {
+        $field = 'lmfwc_renew_licenses_in_place';
+        $value = array_key_exists($field, $this->settings);
+
+        $html = '<fieldset>';
+        $html .= sprintf('<label for="%s">', esc_attr($field));
+        $html .= sprintf(
+            '<input id="%s" type="checkbox" name="lmfwc_settings_woocommerce[%s]" value="1" %s/>',
+            esc_attr($field),
+            esc_attr($field),
+            checked(true, $value, false)
+        );
+        $html .= sprintf(
+            '<span>%s</span>',
+            esc_html__('Renew the existing license keys when a subscription renewal order is paid.', 'license-manager-for-woocommerce')
+        );
+        $html .= '</label>';
+        $html .= sprintf(
+            '<p class="description">%s</p>',
+            esc_html__('Requires WooCommerce Subscriptions. The expiry date of the license keys sold by the subscription is extended, and new license keys are issued only for the quantity that has no existing license key. If this setting is off, every renewal order receives new license keys.', 'license-manager-for-woocommerce')
+        );
+        $html .= '</fieldset>';
+
+        echo wp_kses($html, lmfwc_shapeSpace_allowed_html());
+    }
+
     public function fieldAutoDelivery()
     {
         $field = 'lmfwc_auto_delivery';

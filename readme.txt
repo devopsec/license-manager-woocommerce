@@ -3,7 +3,7 @@ Contributors: wpexpertsio, dopensource
 Tags: license key, license, key, software license, serial key, manager, woocommerce, wordpress
 Requires at least: 4.7
 Tested up to: 6.6
-Stable tag: 3.0.9
+Stable tag: 3.1.0
 License: GPLv3
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -17,6 +17,7 @@ The **License Manager for WooCommerce** allows you to easily sell and manage all
 #### Key features
 
 * Tag license keys, and let generators tag the license keys they create
+* Renew the existing license keys when a WooCommerce Subscriptions renewal order is paid, instead of issuing new license keys
 * Display the license keys section inside WooCommerce ‘s My Account Page
 * Allow users to activate/deactivate their license keys
 * Allow users to download license certificates 
@@ -94,6 +95,10 @@ Yes, the plugin allows you to import an existing list of license keys via the fi
 
 Of course! The plugin comes with REST API routes which allow you to activate, deactivate, and validate license keys.
 
+= Does the plugin work with subscription products? =
+
+Yes. With WooCommerce Subscriptions every renewal order receives new license keys by default. Turn on the *Subscription renewals* setting on the *WooCommerce* → *Settings* → *License Manager* → *WooCommerce* page to extend the expiry date of the existing license keys of the subscription instead.
+
 == Screenshots ==
 
 1. What's New
@@ -111,6 +116,9 @@ Of course! The plugin comes with REST API routes which allow you to activate, de
 [See changelog for all versions](https://github.com/devopsec/license-manager-woocommerce/blob/main/CHANGELOG.md).
 
 == Upgrade Notice ==
+= 3.1.0 =
+- Added - In-place license renewal for WooCommerce Subscriptions. The feature is off until the "Subscription renewals" setting is turned on.
+
 = 3.0.9 =
 - Includes the upstream releases 3.0.7, 3.0.8 and 3.0.9.
 - Changed - The `lmfwc_rest_api_pre_response` filter receives `$data, $method, $route` instead of `$method, $route, $data`. Update custom callbacks hooked to this filter.

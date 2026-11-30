@@ -51,6 +51,7 @@ class Controller extends AbstractIntegrationController implements IntegrationCon
 	 */
 	private function bootstrap() {
 		new Stock();
+		new Subscriptions();
 		new Order();
 		new Email();
 		new ProductData();
@@ -88,6 +89,12 @@ class Controller extends AbstractIntegrationController implements IntegrationCon
 							'order_id' => $order->get_id(),
 							'product_id' => $product->get_id()
 					)
+			);
+
+			// A renewal order lists the license keys it renewed in place.
+			$licenses = array_merge(
+					$licenses ? $licenses : array(),
+					Subscriptions::getRenewedLicenses($order, $product->get_id())
 			);
 
 			$data[$product->get_id()]['name'] = $product->get_name();

@@ -1,3 +1,8 @@
+##### 3.1.0 - 2026-11-30
+- Added - In-place license renewal for WooCommerce Subscriptions: a renewal order extends the expiry date of the existing license keys of the subscription instead of issuing new license keys. Turned on with the "Subscription renewals" setting.
+- Added - `lmfwc_renew_licenses_in_place`, `lmfwc_renewed_license_expires_at`, `lmfwc_renewable_license_statuses` and `lmfwc_renew_order_item_licenses` filters and the `lmfwc_licenses_renewed` action.
+- Fixed - PHP error in the license generation when the order of a status change no longer exists.
+
 ##### 3.0.9 - 2026-11-30
 Includes the upstream releases 3.0.7 (2024-05-16), 3.0.8 (2024-07-22) and 3.0.9 (2024-11-12).
 - Added - `lmfwc_activate_license_data` filter for the data returned after a license activation.

@@ -160,6 +160,7 @@ return array(
     'LicenseManagerForWooCommerce\\Integrations\\WooCommerce\\Order' => $baseDir . '/includes/Integrations/WooCommerce/Order.php',
     'LicenseManagerForWooCommerce\\Integrations\\WooCommerce\\ProductData' => $baseDir . '/includes/Integrations/WooCommerce/ProductData.php',
     'LicenseManagerForWooCommerce\\Integrations\\WooCommerce\\Stock' => $baseDir . '/includes/Integrations/WooCommerce/Stock.php',
+    'LicenseManagerForWooCommerce\\Integrations\\WooCommerce\\Subscriptions' => $baseDir . '/includes/Integrations/WooCommerce/Subscriptions.php',
     'LicenseManagerForWooCommerce\\Interfaces\\IntegrationController' => $baseDir . '/includes/Interfaces/IntegrationController.php',
     'LicenseManagerForWooCommerce\\Interfaces\\Model' => $baseDir . '/includes/Interfaces/Model.php',
     'LicenseManagerForWooCommerce\\Interfaces\\ResourceRepository' => $baseDir . '/includes/Interfaces/ResourceRepository.php',

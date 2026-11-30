@@ -66,17 +66,16 @@ class Order
      */
     public function generateOrderLicenses($orderId)
     {
-         /** @var WC_Order $order */
+        /** @var WC_Order $order */
         $order = wc_get_order($orderId);
-
-        // Keys have already been generated for this order.
-        if ( $order->get_meta( 'lmfwc_order_complete')) {
-            return;
-        }
-
 
         // The given order does not exist
         if (!$order) {
+            return;
+        }
+
+        // Keys have already been generated for this order.
+        if ($order->get_meta('lmfwc_order_complete')) {
             return;
         }
 
@@ -113,8 +112,12 @@ class Order
             // Set the needed delivery amount
             $neededAmount = absint($orderItem->get_quantity()) * $deliveredQuantity;
 
+            // License keys renewed in place do not have to be issued again.
+            $renewedAmount = (int)apply_filters('lmfwc_renew_order_item_licenses', 0, $order, $orderItem, $neededAmount);
+            $neededAmount -= min($neededAmount, max(0, $renewedAmount));
+
             // Sell license keys through available stock.
-            if ($useStock) {
+            if ($neededAmount > 0 && $useStock) {
                 // Retrieve the available license keys.
                 /** @var LicenseResourceModel[] $licenseKeys */
                 $licenseKeys = LicenseResourceRepository::instance()->findAllBy(
@@ -178,7 +181,7 @@ class Order
             }
 
             // Sell license keys through the active generator
-            else if (!$useStock && $useGenerator) {
+            else if ($neededAmount > 0 && !$useStock && $useGenerator) {
                 $generatorId = $product->get_meta( 
                     'lmfwc_licensed_product_assigned_generator',
                     true
@@ -306,7 +309,9 @@ class Order
     {
         global $post;
 
-        if (!empty(LicenseResourceRepository::instance()->findAllBy(array('order_id' => $order->get_id())))) {
+        if (!empty(LicenseResourceRepository::instance()->findAllBy(array('order_id' => $order->get_id())))
+            || Subscriptions::getRenewedLicenseIds($order)
+        ) {
             $actions['lmfwc_send_license_keys'] = __('Send license key(s) to customer', 'license-manager-for-woocommerce');
         }
 
@@ -339,6 +344,12 @@ class Order
                 'order_id' => $item->get_order_id(),
                 'product_id' => $product->get_id()
             )
+        );
+
+        // A renewal order lists the license keys it renewed in place.
+        $licenses = array_merge(
+            $licenses ? $licenses : array(),
+            Subscriptions::getRenewedLicenses($item->get_order(), $product->get_id())
         );
     
         // No license keys? Nothing to do...

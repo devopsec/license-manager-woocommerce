@@ -292,6 +292,7 @@ class ComposerStaticInit21d87e4f11b525c281922b632b62beec
         'LicenseManagerForWooCommerce\\Integrations\\WooCommerce\\Order' => __DIR__ . '/../..' . '/includes/Integrations/WooCommerce/Order.php',
         'LicenseManagerForWooCommerce\\Integrations\\WooCommerce\\ProductData' => __DIR__ . '/../..' . '/includes/Integrations/WooCommerce/ProductData.php',
         'LicenseManagerForWooCommerce\\Integrations\\WooCommerce\\Stock' => __DIR__ . '/../..' . '/includes/Integrations/WooCommerce/Stock.php',
+        'LicenseManagerForWooCommerce\\Integrations\\WooCommerce\\Subscriptions' => __DIR__ . '/../..' . '/includes/Integrations/WooCommerce/Subscriptions.php',
         'LicenseManagerForWooCommerce\\Interfaces\\IntegrationController' => __DIR__ . '/../..' . '/includes/Interfaces/IntegrationController.php',
         'LicenseManagerForWooCommerce\\Interfaces\\Model' => __DIR__ . '/../..' . '/includes/Interfaces/Model.php',
         'LicenseManagerForWooCommerce\\Interfaces\\ResourceRepository' => __DIR__ . '/../..' . '/includes/Interfaces/ResourceRepository.php',
