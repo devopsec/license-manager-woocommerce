@@ -3,9 +3,10 @@
 ## Description ##
 The License Manager for WooCommerce allows you to easily sell and manage Digital License Keys. With features like the bulk importer, automatic delivery, automatic stock management, and database encryption, your business will now run easier than ever.
 
-This repository is a fork of [wpexpertsio/license-manager-woocommerce](https://github.com/wpexpertsio/license-manager-woocommerce). It follows the upstream releases and differs from them in the following ways:
+This repository is a fork of [wpexpertsio/license-manager-woocommerce](https://github.com/wpexpertsio/license-manager-woocommerce). It includes the upstream releases up to 3.0.9 and differs from them in the following ways:
 
-* The Freemius SDK integration is removed.
+* The Freemius SDK integration, the donate link, the rating request and the promotion of the Pro edition are removed.
+* The plugin header sets `Update URI: false`, so WordPress does not offer the upstream releases from the WordPress plugin directory as updates of this fork.
 * Licenses and generators support tags (see [License tags](#license-tags)).
 * The *My Account* license list shows every license owned by the customer, including licenses without an order or a product.
 
@@ -46,6 +47,8 @@ A license key can carry any number of free-text tags. Tags are stored in the lic
 
 ## Database ##
 The plugin creates the tables `lmfwc_licenses`, `lmfwc_generators`, `lmfwc_api_keys`, `lmfwc_licenses_meta` and `lmfwc_activations` (prefixed with the WordPress table prefix). The schema version is stored in the `lmfwc_db_version` option; the scripts in `migrations/` are applied automatically when the stored version is lower than the version of the installed plugin.
+
+The schema version of this fork is 110, one ahead of upstream 3.0.9 (109): migration 110 adds the `license_tags` column to the generators table. A site that switches from the upstream plugin to this fork keeps its stored version, and the missing migration runs on the next page load.
 
 ## API Documentation ##
 The plugin also offers additional endpoints for manipulating licenses and generator resources. These routes are authorized via API keys (generated through the plugin settings) and accessed via the WordPress API. The upstream [API documentation](https://www.licensemanager.at/docs/rest-api/getting-started/api-keys) applies to this fork as well.

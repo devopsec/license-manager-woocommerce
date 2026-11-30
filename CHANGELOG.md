@@ -1,7 +1,20 @@
-##### Unreleased
-- Removed - Freemius SDK integration.
+##### 3.0.9 - 2026-11-30
+Includes the upstream releases 3.0.7 (2024-05-16), 3.0.8 (2024-07-22) and 3.0.9 (2024-11-12).
+- Added - `lmfwc_activate_license_data` filter for the data returned after a license activation.
+- Added - `Update URI: false` plugin header, so that WordPress does not offer the upstream releases as updates of this fork.
+- Improved - Output escaping on the admin pages, in the e-mails and in the My Account templates.
+- Improved - Showing hidden license keys in the admin requires the `manage_woocommerce` capability.
+- Improved - The admin scripts load on the WooCommerce HPOS order screen.
+- Improved - License page error handling if no license found.
+- Changed - The `lmfwc_rest_api_pre_response` filter receives `$data, $method, $route` instead of `$method, $route, $data`.
+- Changed - Updated the bundled dompdf to 2.0.8, together with its dependencies.
+- Fixed - Activating the plugin no longer overwrites the stored database version, so pending migrations run when switching from the upstream plugin.
+- Fixed - The license tags migration can run repeatedly without resetting existing generator tags.
 - Fixed - My Account license list shows every license owned by the customer, including licenses without an order or a product.
 - Fixed - Plugin version constant did not match the plugin header.
+- Removed - Freemius SDK integration.
+- Removed - Donate link, rating request and Pro edition promotion.
+- Removed - Unused `Repositories\Users` class.
 
 ##### 3.0.7 - 2024-03-20
 - Added - Support for license tagging.

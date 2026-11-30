@@ -411,6 +411,11 @@ class Setup
         update_option('lmfwc_settings_general', $defaultSettingsGeneral);
         update_option('lmfwc_settings_woocommerce', $defaultSettingsWooCommerce);
         update_option('lmfwc_settings_tools', $defaultSettingsTools);
-        update_option('lmfwc_db_version', self::DB_VERSION);
+
+        // Only a fresh installation is stamped with the current version. An existing
+        // installation keeps its version, so that pending migrations still run.
+        if (get_option('lmfwc_db_version') === false) {
+            update_option('lmfwc_db_version', self::DB_VERSION);
+        }
     }
 }

@@ -111,7 +111,7 @@ final class Main extends Singleton
         );
 
         $current_screen = get_current_screen();
-        if ( $hook === 'woocommerce_page_lmfwc_licenses' || $current_screen->id === 'shop_order' ) {
+        if ( $hook === 'woocommerce_page_lmfwc_licenses' || $current_screen->id === 'shop_order' || $current_screen->id === 'woocommerce_page_wc-orders' ) {
             // JavaScript
             wp_enqueue_script(
                 'lmfwc_admin_js',
@@ -248,19 +248,14 @@ final class Main extends Singleton
         if (strpos($file, 'license-manager-for-woocommerce.php') !== false ) {
             $newLinks = array(
                 'github' => sprintf(
-                    '<a href="%s" target="_blank">%s</a>',
-                    'https://github.com/drazenbebic/license-manager',
+                    '<a href="%s" target="_blank" rel="noopener">%s</a>',
+                    'https://github.com/devopsec/license-manager-woocommerce',
                     'GitHub'
                 ),
                 'docs' => sprintf(
-                    '<a href="%s" target="_blank">%s</a>',
+                    '<a href="%s" target="_blank" rel="noopener">%s</a>',
                     'https://www.licensemanager.at/docs/',
                     __('Documentation', 'license-manager-for-woocommerce')
-                ),
-                'donate' => sprintf(
-                    '<a href="%s" target="_blank">%s</a>',
-                    'https://www.licensemanager.at/donate/',
-                    __('Donate', 'license-manager-for-woocommerce')
                 )
             );
 
@@ -313,7 +308,6 @@ final class Main extends Singleton
         new AdminNotice();
         new Generator();
         new Repositories\PostMeta();
-        new Repositories\Users();
         new LicenseController();
         new GeneratorController();
         new DropdownsController();

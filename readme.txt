@@ -2,8 +2,8 @@
 Contributors: wpexpertsio, dopensource
 Tags: license key, license, key, software license, serial key, manager, woocommerce, wordpress
 Requires at least: 4.7
-Tested up to: 6.4.3
-Stable tag: 3.0.7
+Tested up to: 6.6
+Stable tag: 3.0.9
 License: GPLv3
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -38,23 +38,13 @@ The **License Manager for WooCommerce** allows you to easily sell and manage all
 * Create license key generators with custom parameters.
 * Assign a generator to one (or more!) WooCommerce product(s), these products then automatically create a license key whenever they are sold.
 
-= License Manager for WooCommerce Pro = 
-License Manager for WooCommerce Pro allows you to enhance the capabilities for your eCommerce website with features like:
-
-* **Download Expires** - Download expired products and generates new license keys.
-* **Product Download Detail** - Enters a change log and product version from the settings.
-* **Validate Customer Licenses** - Validate customer licenses using their ID.
-* **Ping Request** - Create a ping request to check the client-server connection.
-
-View License Manager for WooCommerce Pro [pricing plans](https://www.licensemanager.at/pricing/).
-
 #### API
 
 The plugin also offers additional endpoints for manipulating licenses and generator resources. These routes are authorized via API keys (generated through the plugin settings) and accessed via the WordPress API. An extensive [API documentation](https://www.licensemanager.at/docs/rest-api/getting-started/api-keys) is also available.
 
 #### Need help?
 
-If you have any feature requests, need more hooks, or maybe have even found a bug, please let us know in the support forum or e-mail us at <support@wpexperts.io>. We look forward to hearing from you!
+If you have any feature requests, need more hooks, or maybe have even found a bug, please open an issue in the [GitHub repository](https://github.com/devopsec/license-manager-woocommerce) of this fork.
 
 You can also check out the documentation pages, as they contain the most essential information on what the plugin can do for you.
 
@@ -121,6 +111,11 @@ Of course! The plugin comes with REST API routes which allow you to activate, de
 [See changelog for all versions](https://github.com/devopsec/license-manager-woocommerce/blob/main/CHANGELOG.md).
 
 == Upgrade Notice ==
+= 3.0.9 =
+- Includes the upstream releases 3.0.7, 3.0.8 and 3.0.9.
+- Changed - The `lmfwc_rest_api_pre_response` filter receives `$data, $method, $route` instead of `$method, $route, $data`. Update custom callbacks hooked to this filter.
+- Changed - WordPress no longer offers the upstream releases as updates of this fork.
+
 = 3.0.7 =
 - Added - Support for license tagging.
 - Added - Support for generating licenses with tags.
