@@ -6,9 +6,10 @@ The License Manager for WooCommerce allows you to easily sell and manage Digital
 This repository is a fork of [wpexpertsio/license-manager-woocommerce](https://github.com/wpexpertsio/license-manager-woocommerce). It includes the upstream releases up to 3.0.9 and differs from them in the following ways:
 
 * The Freemius SDK integration, the donate link, the rating request and the promotion of the Pro edition are removed.
-* The plugin header sets `Update URI: false`, so WordPress does not offer the upstream releases from the WordPress plugin directory as updates of this fork.
+* The plugin has its own slug (`license-manager-woocommerce`) and is updated from the releases of this repository, not from the WordPress plugin directory (see [Updates](#updates)).
+* The admin pages load select2 and the jQuery UI theme from `assets/vendor/` instead of third-party CDNs.
 * Licenses and generators support tags (see [License tags](#license-tags)).
-* The *My Account* license list shows every license owned by the customer, including licenses without an order or a product.
+* The *My Account* license list shows every license owned by the customer: the licenses assigned to them and the licenses of their orders, including licenses without an order or a product.
 * Subscription renewals can renew the existing license keys instead of issuing new ones (see [Subscription renewals](#subscription-renewals)).
 
 ## Features ##
@@ -33,11 +34,21 @@ This repository is a fork of [wpexpertsio/license-manager-woocommerce](https://g
 * MySQL 5.7.8 / MariaDB 10.2.7 or newer (the generators table uses a `JSON` column)
 
 ## Installation ##
-1. Copy or clone this repository to `wp-content/plugins/license-manager-for-woocommerce`.
+1. Copy or clone this repository to `wp-content/plugins/license-manager-woocommerce`.
 1. Activate the plugin through the *Plugins* page in WordPress.
 1. Configure the plugin on the *WooCommerce* → *Settings* → *License Manager* tab.
 
 The Composer dependencies are committed in `vendor/`, so no build step is needed. License keys, generators and activations are managed from the *License Keys*, *Generators* and *Activations* pages in the *WooCommerce* menu.
+
+### Upgrading from 3.1.0 or older ###
+Up to version 3.1.0 the main plugin file was `license-manager-for-woocommerce.php`, the same as upstream. It is now `license-manager-woocommerce.php`. Replace the plugin files in place: a loader with the old file name stays in the repository, and on the first page load it switches the activation, the network activation and the auto-update setting of the site to the new file. The plugin does not have to be deactivated, and the name of its directory does not matter. Renaming the directory to `license-manager-woocommerce` is optional; WordPress deactivates a plugin whose directory is renamed, so activate it again afterwards (settings and data are kept).
+
+## Updates ##
+The `Update URI` header of the plugin points to this repository, so WordPress (5.8 or newer) never offers a release of the upstream plugin as an update. Instead the plugin answers the regular update check of WordPress with the latest [release](https://github.com/devopsec/license-manager-woocommerce/releases) of this repository. Updates then show up, install and auto-update like those of any other plugin.
+
+To publish an update, create a GitHub release whose tag is the new version (`v3.2.1` or `3.2.1`) and whose plugin header carries the same version. The update package is the release asset named `license-manager-woocommerce.zip` if there is one, otherwise the source archive of the release; either way the plugin stays in the directory it is installed in.
+
+The latest release is requested from `api.github.com` at most every 12 hours, without sending the address of the site. The request can be changed with the `lmfwc_update_request_args` filter, for example to add an `Authorization` header for a private repository.
 
 ## License tags ##
 A license key can carry any number of free-text tags. Tags are stored in the license meta table under the `license_tag` meta key.
@@ -74,13 +85,38 @@ The validity period should be at least as long as the billing period of the subs
 ## Database ##
 The plugin creates the tables `lmfwc_licenses`, `lmfwc_generators`, `lmfwc_api_keys`, `lmfwc_licenses_meta` and `lmfwc_activations` (prefixed with the WordPress table prefix). The schema version is stored in the `lmfwc_db_version` option; the scripts in `migrations/` are applied automatically when the stored version is lower than the version of the installed plugin.
 
-The schema version of this fork is 110, one ahead of upstream 3.0.9 (109): migration 110 adds the `license_tags` column to the generators table. A site that switches from the upstream plugin to this fork keeps its stored version, and the missing migration runs on the next page load.
+The schema version of this fork is 111, two ahead of upstream 3.0.9 (109): migration 110 adds the `license_tags` column to the generators table, migration 111 adds indexes for the lookups by license key hash, order, user, product, activation token and license meta. A site that switches from the upstream plugin to this fork keeps its stored version, and the missing migrations run on the next page load.
+
+Activating the plugin keeps existing settings. Deleting the plugin keeps the tables and settings, unless `define('LMFWC_REMOVE_ALL_DATA', true);` is set in `wp-config.php`.
 
 ## API Documentation ##
 The plugin also offers additional endpoints for manipulating licenses and generator resources. These routes are authorized via API keys (generated through the plugin settings) and accessed via the WordPress API. The upstream [API documentation](https://www.licensemanager.at/docs/rest-api/getting-started/api-keys) applies to this fork as well.
 
+### Differences from the upstream API ###
+* Every route requires an authenticated API key (or a logged-in administrator); requests without permission get `401`/`403` with the code `lmfwc_rest_forbidden`.
+* `activate` and `deactivate` are still `GET` routes but need an API key with write permission, and return an error status instead of `success: true` when they fail. Inactive license keys cannot be activated.
+* `validate` returns `404` for an unknown license key, only matches a `token` of that license key, always returns `activationData` as an array and adds `expiresAt` and `isExpired`.
+* `GET /licenses` accepts `page` and `per_page` (1-100) and then sends the `X-WP-Total` and `X-WP-TotalPages` headers.
+* Creating a license key without `status` creates an inactive one; creating a generator accepts `license_tags`.
+* Activation meta data is sent, stored and returned as `meta_data`.
+* License keys carry their tags in the `tags` field.
+
+## Developer hooks ##
+In addition to the hooks of the upstream plugin and those listed under [Subscription renewals](#subscription-renewals):
+
+| Hook | Type | Purpose |
+| --- | --- | --- |
+| `lmfwc_activatable_license_statuses` | filter | Statuses in which a license key can be activated: sold, delivered and active by default (`$statuses, $license`). |
+| `lmfwc_client_ip` | filter | IP address stored with an activation, `REMOTE_ADDR` by default. |
+| `lmfwc_order_lock_timeout` | filter | Seconds a request waits for another request that issues the license keys of the same order, 10 by default (`$timeout, $orderId`). |
+| `lmfwc_update_request_args` | filter | Arguments of the request for the latest release (see [Updates](#updates)). |
+
 ## Important Notice ##
 The plugin will create two files inside the wp-content/uploads/lmfwc-files folder. These files (defuse.txt and secret.txt) contain cryptographic secrets which are automatically generated if they don’t exist. These cryptographic secrets are used to encrypt, decrypt and hash your license keys. Once they are generated please back them up somewhere safe. In case you lose these two files your encrypted license keys inside the database will remain forever lost!
+
+* The files are only generated while the plugin holds no license keys. If they are missing on a site with license keys, the plugin shows an admin notice and does not replace them, because new secrets cannot read the existing license keys.
+* The files are readable by their owner only (`0600`, directory `0700`). The directory contains an `.htaccess` file which denies access on Apache. Other web servers need their own rule, for example `location ^~ /wp-content/uploads/lmfwc-files/ { deny all; }` on nginx.
+* Alternatively define both secrets in `wp-config.php` as `LMFWC_PLUGIN_DEFUSE` and `LMFWC_PLUGIN_SECRET` (the contents of the two files) and remove the files from the web root.
 
 ## Changelog ##
 See [CHANGELOG.md](CHANGELOG.md).

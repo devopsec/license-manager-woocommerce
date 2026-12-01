@@ -2,8 +2,8 @@
 Contributors: wpexpertsio, dopensource
 Tags: license key, license, key, software license, serial key, manager, woocommerce, wordpress
 Requires at least: 4.7
-Tested up to: 6.6
-Stable tag: 3.1.0
+Tested up to: 7.1
+Stable tag: 3.2.0
 License: GPLv3
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -51,7 +51,7 @@ You can also check out the documentation pages, as they contain the most essenti
 
 #### Important
 
-The plugin will create two files inside the `wp-content/uploads/lmfwc-files` folder. These files (`defuse.txt` and `secret.txt`) contain cryptographic secrets which are automatically generated if they don't exist. These cryptographic secrets are used to encrypt, decrypt and hash your license keys. Once they are generated please **back them up somewhere safe**. In case you lose these two files your encrypted license keys inside the database will remain forever lost!
+The plugin will create two files inside the `wp-content/uploads/lmfwc-files` folder. These files (`defuse.txt` and `secret.txt`) contain cryptographic secrets which are automatically generated if they don't exist. These cryptographic secrets are used to encrypt, decrypt and hash your license keys. Once they are generated please **back them up somewhere safe**. In case you lose these two files your encrypted license keys inside the database will remain forever lost! The files are never regenerated while license keys exist.
 
 If you would like to contribute to any of these [libraries](https://www.licensemanager.at/docs/rest-api/libraries/nodejs) in these languages (Node.js, Python, PHP, Ruby, .NET, C, C#, C++, and Golang), please visit our library page for more details.
 
@@ -63,11 +63,11 @@ Few features like user license display on account page and license certification
 
 #### Manual installation
 
-1. Upload the plugin files to the `/wp-content/plugins/license-manager-for-woocommerce` directory.
+1. Upload the plugin files to the `/wp-content/plugins/license-manager-woocommerce` directory.
 1. Activate the plugin through the *Plugins* page in WordPress.
 1. Use the *WooCommerce* → *Settings* → *License Manager* tab to configure the plugin.
 
-This fork is not published in the WordPress plugin directory. Installing "License Manager for WooCommerce" from the *Add new* plugin screen installs the upstream plugin, not this fork.
+This fork is not published in the WordPress plugin directory. Installing "License Manager for WooCommerce" from the *Add new* plugin screen installs the upstream plugin, not this fork. Updates of this fork come from the releases of its [GitHub repository](https://github.com/devopsec/license-manager-woocommerce/releases) and are offered on the regular WordPress update screens.
 
 #### Important
 
@@ -116,6 +116,12 @@ Yes. With WooCommerce Subscriptions every renewal order receives new license key
 [See changelog for all versions](https://github.com/devopsec/license-manager-woocommerce/blob/main/CHANGELOG.md).
 
 == Upgrade Notice ==
+= 3.2.0 =
+- Security release: fixes unauthenticated deletion of generators through the REST API, an SQL injection through the activation token, and missing ownership checks in My Account. Update as soon as possible.
+- Changed - The main plugin file is now `license-manager-woocommerce.php`. Replace the files in place; the activation is migrated on the first page load.
+- Changed - REST: activate and deactivate need an API key with write permission and return an error status when they fail.
+- Changed - Deleting the plugin keeps its data unless `LMFWC_REMOVE_ALL_DATA` is defined.
+
 = 3.1.0 =
 - Added - In-place license renewal for WooCommerce Subscriptions. The feature is off until the "Subscription renewals" setting is turned on.
 

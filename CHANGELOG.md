@@ -1,3 +1,67 @@
+##### 3.2.0 - 2026-11-30
+Security
+- Fixed - REST: generators could be deleted without authentication. Every route now refuses requests without permission before its handler runs, and requests using `?rest_route=` are authenticated like `/wp-json/` requests.
+- Fixed - SQL injection through the activation token and other query values: all repository queries use prepared statements and only accept known columns.
+- Fixed - My Account: activating, deactivating, reactivating and deleting activations and downloading certificates now check that the license belongs to the logged-in customer and follow the "User activation" / "User deactivation" settings.
+- Fixed - REST: activate and deactivate need an API key with write permission. A read-only key could change the activation state before.
+- Fixed - The admin actions for license keys, generators and API keys check the `manage_options` capability in addition to the nonce. The dropdown search requires `manage_woocommerce` and uses a prepared statement.
+- Fixed - The secret files are created readable by their owner only, the permission repair on activation works, and the `.htaccess` file also covers Apache 2.4.
+- Fixed - The import no longer moves uploaded license keys into the plugin directory.
+- Changed - License keys are generated with `random_int()`.
+- Changed - The stored activation IP is `REMOTE_ADDR`; use the `lmfwc_client_ip` filter behind a trusted proxy.
+- Changed - select2 and the jQuery UI theme are bundled in `assets/vendor/` instead of being loaded from cdnjs and code.jquery.com.
+
+Plugin identity and updates
+- Changed - The main plugin file is `license-manager-woocommerce.php`. A loader with the former file name migrates existing activations on the first page load.
+- Added - Updates from the GitHub releases of the fork through the regular WordPress update screens (`Update URI`), with the `lmfwc_update_request_args` filter.
+
+License issuing
+- Fixed - Concurrent status changes of one order could issue its license keys several times, or renew a license key twice. Issuing is serialized per order with a database lock (`lmfwc_order_lock_timeout` filter).
+- Fixed - A stock license key could be sold to two orders completing at the same time.
+- Fixed - With an empty stock and "use generator" turned on no license keys were issued; a deleted generator or product caused a PHP error.
+- Changed - An order that could not receive all its license keys gets an order note and is processed again on its next delivery status. Keys an order already holds are not issued twice.
+- Changed - `lmfwc_event_post_order_license_keys` runs once per order instead of once per licensed order item.
+- Fixed - Importing license keys in the admin failed on PHP 7.1 and newer (missing filter argument). Empty and duplicate keys are skipped by every import path.
+
+Activations
+- Fixed - Reactivating reset the activation counter to 1, which made the activation limit ineffective. The counter now follows the number of live activations, the limit is enforced atomically, and counters that are too low are corrected on the next activation.
+- Changed - Inactive license keys cannot be activated (`lmfwc_activatable_license_statuses` filter).
+- Fixed - REST: activate and deactivate returned `success: true` with HTTP 200 when they failed. They now return the error with its status code.
+- Fixed - REST: validating an unknown license key caused a PHP error; the activation token is matched against the license key; `activationData` is always an array. Added `expiresAt` and `isExpired` to the response.
+- Fixed - The admin activation list actions work for administrators and keep the activation counter in sync.
+- Fixed - Deleting a license key also deletes its meta data and activations (admin, REST and `lmfwc_delete_license()`).
+
+REST API
+- Added - `page` and `per_page` for `GET /licenses` (all license keys are returned without them, as before); the list no longer runs several queries per license key.
+- Fixed - Creating a license key without `status` and creating a generator in strict SQL mode. `license_tags` is accepted when creating a generator.
+- Fixed - Activation meta data is stored and returned as `meta_data`.
+
+Admin and tools
+- Fixed - Editing a license key moved its expiry time to midnight UTC.
+- Fixed - License tags could not be removed completely; keys and tags containing quotes were stored with backslashes.
+- Fixed - The "filter by license" dropdown of the activations page returned no results.
+- Fixed - The migration tool emptied all tables before validating its input.
+- Fixed - The past orders tool created license keys for products that are not licensed, ignored the generator of the product and could stop on a missing generator.
+- Fixed - The stock synchronization skipped variations when no simple product is licensed. The license list count follows the product and user filters.
+
+My Account and e-mails
+- Fixed - PHP errors for license keys without an order and for deleted products.
+- Fixed - Plain-text e-mails did not contain the license keys.
+- Fixed - The certificate download for license keys without an order.
+- Fixed - The license list also shows the license keys of the customer's orders that are not assigned to a user, for example keys added to an order by an administrator.
+- Improved - The rewrite rules are flushed once after the "License keys" endpoint is turned on, instead of on every request.
+
+Setup
+- Added - Database version 111: indexes for the lookups by license key hash, order, user, product and status, activation token and license meta.
+- Changed - A license key created as sold or delivered with a validity period and without expiry date gets its expiry date right away. Existing license keys are not changed.
+- Changed - Activating the plugin keeps the existing settings.
+- Changed - Deleting the plugin keeps its tables and settings unless `LMFWC_REMOVE_ALL_DATA` is defined as `true`.
+- Changed - Missing secret files are not regenerated while license keys exist; an admin notice is shown instead.
+- Fixed - The WooCommerce integration did not load when WooCommerce is network-activated.
+- Fixed - Activating the plugin on a new site logged three database errors for columns that only old installations have.
+- Fixed - PHP 8.2 deprecation and warning raised for every loaded license key.
+- Removed - Unused `Controllers\Dropdowns` class.
+
 ##### 3.1.0 - 2026-11-30
 - Added - In-place license renewal for WooCommerce Subscriptions: a renewal order extends the expiry date of the existing license keys of the subscription instead of issuing new license keys. Turned on with the "Subscription renewals" setting.
 - Added - `lmfwc_renew_licenses_in_place`, `lmfwc_renewed_license_expires_at`, `lmfwc_renewable_license_statuses` and `lmfwc_renew_order_item_licenses` filters and the `lmfwc_licenses_renewed` action.
