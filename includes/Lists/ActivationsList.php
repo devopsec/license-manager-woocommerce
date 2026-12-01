@@ -96,9 +96,9 @@ class ActivationsList extends WP_List_Table {
 		$this->timeFormat = get_option( 'time_format' );
 		$this->gmtOffset  = get_option( 'gmt_offset' );
 
-		$this->canActivate   = current_user_can( 'lmfwc_activate_licenses' );
-		$this->canDeactivate = current_user_can( 'lmfwc_deactivate_licenses' );
-		$this->canDelete     = current_user_can( 'lmfwc_delete_activations' );
+		$this->canActivate   = current_user_can( 'manage_options' );
+		$this->canDeactivate = current_user_can( 'manage_options' );
+		$this->canDelete     = current_user_can( 'manage_options' );
 		
 	}
 
@@ -216,7 +216,7 @@ class ActivationsList extends WP_List_Table {
 	public function column_token( $item ) {
 		$html = '';
 		if ( $item['token'] ) {
-			$html = sprintf( '<span title="%s">%s</span>', __( 'Unique activation token', 'license-manager-for-woocommerce' ), $item['token'] );
+			$html = sprintf( '<span title="%s">%s</span>', esc_attr__( 'Unique activation token', 'license-manager-for-woocommerce' ), esc_html( $item['token'] ) );
 		}
 
 		return $html;
@@ -236,7 +236,8 @@ class ActivationsList extends WP_List_Table {
 
 			$license_id = $item['license_id'];
 			$license = LicenseResourceRepository::instance()->findBy( array( 'id' => $license_id ) ) ;
-			$title = $license->getDecryptedLicenseKey() .'  '. substr( $item['token'] ,0 ,4 );
+			$title = $license ? esc_html( $license->getDecryptedLicenseKey() ) : '#' . (int) $license_id;
+			$title .= '  ' . esc_html( substr( $item['token'], 0, 4 ) );
 
 		} else {
 			$title = esc_attr( $item['label'] );
@@ -490,18 +491,18 @@ class ActivationsList extends WP_List_Table {
 		$this->verifyNonce( $nonce );
 		$this->verifySelection();
 
-		$recordIds = isset( $_REQUEST['id'] ) ? (array) $_REQUEST['id'] : array();
-		if ( ! empty( $recordIds ) ) {
-			$recordIds = array_map( 'intval', $recordIds );
-		}
-		$count = 0;
+		$recordIds  = isset( $_REQUEST['id'] ) ? array_map( 'absint', (array) $_REQUEST['id'] ) : array();
+		$licenseIds = $this->getLicenseIds( $recordIds );
+		$count      = 0;
 
 		foreach ( $recordIds as $recordId ) {
-			$new_value = 'activate' === $status ? null : date( 'Y-m-d H:i:s' );
+			$new_value = 'activate' === $status ? null : gmdate( 'Y-m-d H:i:s' );
 			ActivationResourceRepository::instance()->update( $recordId, array( 'deactivated_at' => $new_value ) );
 			$count ++;
 		}
-		
+
+		$this->syncTimesActivated( $licenseIds );
+
 		AdminNotice::success(
 			sprintf(
 				// Translators: %1$d is the number of items updated, %2$s is the plural noun for the items being updated.
@@ -511,6 +512,50 @@ class ActivationsList extends WP_List_Table {
 			)
 		);
 		wp_redirect( admin_url( sprintf( 'admin.php?page=%s', $this->slug ) ) );
+		exit();
+	}
+
+	/**
+	 * Returns the IDs of the licenses the given activations belong to.
+	 *
+	 * @param array $recordIds
+	 *
+	 * @return array
+	 */
+	private function getLicenseIds( $recordIds ) {
+		global $wpdb;
+
+		if ( empty( $recordIds ) ) {
+			return array();
+		}
+
+		$placeholders = implode( ', ', array_fill( 0, count( $recordIds ), '%d' ) );
+		$licenseIds   = $wpdb->get_col(
+			$wpdb->prepare( "SELECT DISTINCT license_id FROM {$this->table} WHERE id IN ({$placeholders})", $recordIds )
+		);
+
+		return array_map( 'absint', $licenseIds );
+	}
+
+	/**
+	 * Sets times_activated of the given licenses to their number of live activations.
+	 *
+	 * @param array $licenseIds
+	 */
+	private function syncTimesActivated( $licenseIds ) {
+		global $wpdb;
+
+		$tblLicenses = $wpdb->prefix . Setup::LICENSES_TABLE_NAME;
+
+		foreach ( $licenseIds as $licenseId ) {
+			$wpdb->query(
+				$wpdb->prepare(
+					"UPDATE {$tblLicenses} SET times_activated = ( SELECT COUNT(*) FROM {$this->table} WHERE license_id = %d AND deactivated_at IS NULL ) WHERE id = %d",
+					$licenseId,
+					$licenseId
+				)
+			);
+		}
 	}
 
 
@@ -590,7 +635,8 @@ class ActivationsList extends WP_List_Table {
 		$this->verifyNonce( 'delete' );
 		$this->verifySelection();
 
-		$recordIds = isset( $_REQUEST['id'] ) ? (array) $_REQUEST['id'] : array();
+		$recordIds  = isset( $_REQUEST['id'] ) ? array_map( 'absint', (array) $_REQUEST['id'] ) : array();
+		$licenseIds = $this->getLicenseIds( $recordIds );
         $count         = 0;
 
         foreach ($recordIds as $recordId) {
@@ -601,6 +647,9 @@ class ActivationsList extends WP_List_Table {
                 $count += $result;
             }
         }
+
+		$this->syncTimesActivated( $licenseIds );
+
 		// Translators: %d is the number of activation records deleted.
 		$message = sprintf( esc_html__( '%d activation record(s) permanently deleted.', 'license-manager-for-woocommerce' ), $count );
 
@@ -613,6 +662,7 @@ class ActivationsList extends WP_List_Table {
 				sprintf( 'admin.php?page=%s', $this->slug )
 			)
 		);
+		exit();
 	}
 
 	/**
@@ -728,6 +778,7 @@ class ActivationsList extends WP_List_Table {
     {
 
         if (
+            !isset($_REQUEST['_wpnonce']) ||
             !wp_verify_nonce($_REQUEST['_wpnonce'], $nonceAction) &&
             !wp_verify_nonce($_REQUEST['_wpnonce'], 'bulk-' . $this->_args['plural'] )
         ) {

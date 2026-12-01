@@ -130,9 +130,12 @@ defined('ABSPATH') || exit;
                                 'action' => 'revoke',
                                 'key' => $keyId
                             ),
-                            sprintf(
-                                esc_url(admin_url('admin.php?page=%s&tab=%2s&section=rest_api')),
-                                \LicenseManagerForWooCommerce\AdminMenus::WC_SETTINGS_PAGE, \LicenseManagerForWooCommerce\AdminMenus::SETTINGS_PAGE
+                            admin_url(
+                                sprintf(
+                                    'admin.php?page=%s&tab=%s&section=rest_api',
+                                    \LicenseManagerForWooCommerce\AdminMenus::WC_SETTINGS_PAGE,
+                                    \LicenseManagerForWooCommerce\AdminMenus::SETTINGS_PAGE
+                                )
                             )
                         ),
                         'revoke'

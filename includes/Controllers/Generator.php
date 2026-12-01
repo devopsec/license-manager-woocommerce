@@ -27,37 +27,41 @@ class Generator
      */
     public function saveGenerator()
     {
+        $this->checkCapability();
+
         // Verify the nonce.
         check_admin_referer('lmfwc_save_generator');
 
+        $post = wp_unslash($_POST);
+
         // Validate request.
-        if ($_POST['name'] == '' || !is_string($_POST['name'])) {
+        if ($post['name'] == '' || !is_string($post['name'])) {
             AdminNotice::error(__('Generator name is missing.', 'license-manager-for-woocommerce'));
             wp_redirect(admin_url(sprintf('admin.php?page=%s&action=add', AdminMenus::GENERATORS_PAGE)));
             exit();
         }
 
-        if ($_POST['charset'] == '' || !is_string($_POST['charset'])) {
+        if ($post['charset'] == '' || !is_string($post['charset'])) {
             AdminNotice::error(__('The charset is invalid.', 'license-manager-for-woocommerce'));
             wp_redirect(admin_url(sprintf('admin.php?page=%s&action=add', AdminMenus::GENERATORS_PAGE)));
             exit();
         }
 
-        if ($_POST['chunks'] == '' || !is_numeric($_POST['chunks'])) {
+        if ($post['chunks'] == '' || !is_numeric($post['chunks'])) {
             AdminNotice::error(__('Only integer values allowed for chunks.', 'license-manager-for-woocommerce'));
             wp_redirect(admin_url(sprintf('admin.php?page=%s&action=add', AdminMenus::GENERATORS_PAGE)));
             exit();
         }
 
-        if ($_POST['chunk_length'] == '' || !is_numeric($_POST['chunk_length'])) {
+        if ($post['chunk_length'] == '' || !is_numeric($post['chunk_length'])) {
             AdminNotice::error(__('Only integer values allowed for chunk length.', 'license-manager-for-woocommerce'));
             wp_redirect(admin_url(sprintf('admin.php?page=%s&action=add', AdminMenus::GENERATORS_PAGE)));
             exit();
         }
 
         $licenseTags = array();
-        if (array_key_exists('license_tags', $_POST) && $_POST['license_tags'] !== '') {
-            $licenseTags = explode(',', $_POST['license_tags']);
+        if (array_key_exists('license_tags', $post) && $post['license_tags'] !== '') {
+            $licenseTags = explode(',', $post['license_tags']);
 
             for ($i=0; $i<count($licenseTags); $i++) {
                 $licenseTags[$i] = trim($licenseTags[$i]);
@@ -67,15 +71,15 @@ class Generator
         // Save the generator.
         $generator = GeneratorResourceRepository::instance()->insert(
             array(
-                'name'                => $_POST['name'],
-                'charset'             => $_POST['charset'],
-                'chunks'              => $_POST['chunks'],
-                'chunk_length'        => $_POST['chunk_length'],
-                'times_activated_max' => $_POST['times_activated_max'],
-                'separator'           => $_POST['separator'],
-                'prefix'              => $_POST['prefix'],
-                'suffix'              => $_POST['suffix'],
-                'expires_in'          => $_POST['expires_in'],
+                'name'                => $post['name'],
+                'charset'             => $post['charset'],
+                'chunks'              => $post['chunks'],
+                'chunk_length'        => $post['chunk_length'],
+                'times_activated_max' => $post['times_activated_max'],
+                'separator'           => $post['separator'],
+                'prefix'              => $post['prefix'],
+                'suffix'              => $post['suffix'],
+                'expires_in'          => $post['expires_in'],
                 'license_tags'        => $licenseTags
             )
         );
@@ -97,13 +101,17 @@ class Generator
      */
     public function updateGenerator()
     {
+        $this->checkCapability();
+
         // Verify the nonce.
         check_admin_referer('lmfwc_update_generator');
 
-        $generatorId = absint($_POST['id']);
+        $post = wp_unslash($_POST);
+
+        $generatorId = absint($post['id']);
 
         // Validate request.
-        if ($_POST['name'] == '' || !is_string($_POST['name'])) {
+        if ($post['name'] == '' || !is_string($post['name'])) {
             AdminNotice::error(__('The Generator name is invalid.', 'license-manager-for-woocommerce'));
             wp_redirect(
                 admin_url(
@@ -117,7 +125,7 @@ class Generator
             exit();
         }
 
-        if ($_POST['charset'] == '' || !is_string($_POST['charset'])) {
+        if ($post['charset'] == '' || !is_string($post['charset'])) {
             AdminNotice::error(__('The Generator charset is invalid.', 'license-manager-for-woocommerce'));
             wp_redirect(
                 admin_url(
@@ -131,7 +139,7 @@ class Generator
             exit();
         }
 
-        if ($_POST['chunks'] == '' || !is_numeric($_POST['chunks'])) {
+        if ($post['chunks'] == '' || !is_numeric($post['chunks'])) {
             AdminNotice::error(__('The Generator chunks are invalid.', 'license-manager-for-woocommerce'));
             wp_redirect(
                 admin_url(
@@ -145,7 +153,7 @@ class Generator
             exit();
         }
 
-        if ($_POST['chunk_length'] == '' || !is_numeric($_POST['chunk_length'])) {
+        if ($post['chunk_length'] == '' || !is_numeric($post['chunk_length'])) {
             AdminNotice::error(__('The Generator chunk length is invalid.', 'license-manager-for-woocommerce'));
             wp_redirect(
                 admin_url(
@@ -160,8 +168,8 @@ class Generator
         }
 
         $licenseTags = array();
-        if (array_key_exists('license_tags', $_POST) && $_POST['license_tags'] !== '') {
-            $licenseTags = explode(',', $_POST['license_tags']);
+        if (array_key_exists('license_tags', $post) && $post['license_tags'] !== '') {
+            $licenseTags = explode(',', $post['license_tags']);
 
             for ($i=0; $i<count($licenseTags); $i++) {
                 $licenseTags[$i] = trim($licenseTags[$i]);
@@ -170,17 +178,17 @@ class Generator
 
         // Update the generator.
         $generator = GeneratorResourceRepository::instance()->update(
-            $_POST['id'],
+            $generatorId,
             array(
-                'name'                => $_POST['name'],
-                'charset'             => $_POST['charset'],
-                'chunks'              => $_POST['chunks'],
-                'chunk_length'        => $_POST['chunk_length'],
-                'times_activated_max' => $_POST['times_activated_max'],
-                'separator'           => $_POST['separator'],
-                'prefix'              => $_POST['prefix'],
-                'suffix'              => $_POST['suffix'],
-                'expires_in'          => $_POST['expires_in'],
+                'name'                => $post['name'],
+                'charset'             => $post['charset'],
+                'chunks'              => $post['chunks'],
+                'chunk_length'        => $post['chunk_length'],
+                'times_activated_max' => $post['times_activated_max'],
+                'separator'           => $post['separator'],
+                'prefix'              => $post['prefix'],
+                'suffix'              => $post['suffix'],
+                'expires_in'          => $post['expires_in'],
                 'license_tags'        => $licenseTags
             )
         );
@@ -203,24 +211,28 @@ class Generator
      */
     public function generateLicenseKeys()
     {
+        $this->checkCapability();
+
         // Verify the nonce.
         check_admin_referer('lmfwc_generate_license_keys');
 
-        $generatorId = absint($_POST['generator_id']);
-        $amount      = absint($_POST['amount']);
-        $status      = absint($_POST['status']);
+        $post = wp_unslash($_POST);
+
+        $generatorId = absint($post['generator_id']);
+        $amount      = absint($post['amount']);
+        $status      = absint($post['status']);
         $orderId     = null;
         $productId   = null;
 
         /** @var GeneratorResourceModel $generator */
         $generator = GeneratorResourceRepository::instance()->find($generatorId);
 
-        if (array_key_exists('order_id', $_POST) && $_POST['order_id']) {
-            $orderId = absint($_POST['order_id']);
+        if (array_key_exists('order_id', $post) && $post['order_id']) {
+            $orderId = absint($post['order_id']);
         }
 
-        if (array_key_exists('product_id', $_POST) && $_POST['product_id']) {
-            $productId = absint($_POST['product_id']);
+        if (array_key_exists('product_id', $post) && $post['product_id']) {
+            $productId = absint($post['product_id']);
         }
 
         // Validate request.
@@ -285,5 +297,19 @@ class Generator
         // Redirect to the generators page after generating license keys.
         wp_redirect(admin_url(sprintf('admin.php?page=%s&action=generate', AdminMenus::GENERATORS_PAGE)));
         exit();
+    }
+
+    /**
+     * Stops the request unless the current user may manage the plugin.
+     */
+    private function checkCapability()
+    {
+        if (!current_user_can('manage_options')) {
+            wp_die(
+                esc_html__('Insufficient permission', 'license-manager-for-woocommerce'),
+                '',
+                array('response' => 403)
+            );
+        }
     }
 }

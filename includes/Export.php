@@ -172,7 +172,7 @@ class Export
         ob_clean();
         ob_start();
         $df = fopen("php://output", 'w');
-        fputcsv($df, array_keys($licenseKeys[0]));
+        fputcsv($df, array_keys(reset($licenseKeys) ?: array()));
 
         foreach ($licenseKeys as $row) {
             fputcsv($df, $row);

@@ -230,8 +230,12 @@ class AdminMenus
             }
 
             /** @var LicenseResourceModel $license */
-            $license = LicenseResourceRepository::instance()->find(absint($_GET['id']));
+            $license = LicenseResourceRepository::instance()->find(isset($_GET['id']) ? absint($_GET['id']) : 0);
             $expiresAt = null;
+
+            if (!$license) {
+                wp_die(esc_html__('Invalid license key ID', 'license-manager-for-woocommerce'));
+            }
 
             if ($license->getExpiresAt()) {
                 try {
@@ -240,10 +244,6 @@ class AdminMenus
                 } catch (\Exception $e) {
                     $expiresAt = null;
                 }
-            }
-
-            if (!$license) {
-                wp_die(esc_html__('Invalid license key ID', 'license-manager-for-woocommerce'));
             }
 
             $licenseKey = $license->getDecryptedLicenseKey();
@@ -295,11 +295,11 @@ class AdminMenus
                 return;
             }
 
-            if (!$generator = GeneratorResourceRepository::instance()->find($_GET['id'])) {
+            if (!$generator = GeneratorResourceRepository::instance()->find(absint($_GET['id']))) {
                 return;
             }
 
-            $products = apply_filters('lmfwc_get_assigned_products', $_GET['id']);
+            $products = apply_filters('lmfwc_get_assigned_products', absint($_GET['id']));
         }
 
         // Generate license keys

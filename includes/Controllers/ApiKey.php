@@ -25,6 +25,8 @@ class ApiKey
      */
     public function apiKeyUpdate()
     {
+        $this->checkCapability();
+
         // Check the nonce.
         check_admin_referer('lmfwc-api-key-update');
 
@@ -49,8 +51,8 @@ class ApiKey
         $action      = sanitize_text_field(wp_unslash($_POST['lmfwc_action']));
 
         // Set the correct permissions from the form
-        if (in_array($_POST['permissions'], array('read', 'write', 'read_write'))) {
-            $permissions = sanitize_text_field($_POST['permissions']);
+        if (isset($_POST['permissions']) && in_array(wp_unslash($_POST['permissions']), array('read', 'write', 'read_write'), true)) {
+            $permissions = sanitize_text_field(wp_unslash($_POST['permissions']));
         }
 
         // Check if current user can edit other users
@@ -116,6 +118,20 @@ class ApiKey
 
             wp_redirect(sprintf('admin.php?page=%s&tab=%2s&section=rest_api', AdminMenus::WC_SETTINGS_PAGE, AdminMenus::SETTINGS_PAGE));
             exit();
+        }
+    }
+
+    /**
+     * Stops the request unless the current user may manage the plugin.
+     */
+    private function checkCapability()
+    {
+        if (!current_user_can('manage_options')) {
+            wp_die(
+                esc_html__('Insufficient permission', 'license-manager-for-woocommerce'),
+                '',
+                array('response' => 403)
+            );
         }
     }
 }

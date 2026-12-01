@@ -130,7 +130,7 @@ class Stock
         ) );
         
         // No such products, nothing to do
-        if ( count( $products ) === 0 ) {
+        if ( count( $products ) === 0 && count( $variation_products ) === 0 ) {
             return $synchronized;
         }
         foreach ( $variation_products as $product ) {

@@ -9,6 +9,7 @@ use LicenseManagerForWooCommerce\AdminNotice;
 use LicenseManagerForWooCommerce\Enums\LicenseStatus;
 use LicenseManagerForWooCommerce\Models\Resources\License as LicenseResourceModel;
 use LicenseManagerForWooCommerce\Repositories\Resources\License as LicenseResourceRepository;
+use LicenseManagerForWooCommerce\Repositories\Resources\LicenseActivations as LicenseActivationsResourceRepository;
 use LicenseManagerForWooCommerce\Repositories\Resources\LicenseMeta as LicenseMetaResourceRepository;
 use LicenseManagerForWooCommerce\Settings;
 use LicenseManagerForWooCommerce\Setup;
@@ -807,6 +808,11 @@ class LicensesList extends WP_List_Table
     private function processBulkActions()
     {
         $action = $this->current_action();
+
+        if ($action && !current_user_can('manage_options')) {
+            wp_die(esc_html__('Insufficient permission', 'license-manager-for-woocommerce'), '', array('response' => 403));
+        }
+
         switch ($action) {
             case 'activate':
                 $this->toggleLicenseKeyStatus(LicenseStatus::ACTIVE);
@@ -947,8 +953,16 @@ class LicensesList extends WP_List_Table
             $sql .= $wpdb->prepare(' AND status = %d', intval($_GET['status']));
         }
 
-        if (isset($_REQUEST['order-id'])) {
+        if (isset($_REQUEST['order-id']) && is_numeric($_REQUEST['order-id'])) {
             $sql .= $wpdb->prepare(' AND order_id = %d', intval($_REQUEST['order-id']));
+        }
+
+        if (isset($_REQUEST['product-id']) && is_numeric($_REQUEST['product-id'])) {
+            $sql .= $wpdb->prepare(' AND product_id = %d', intval($_REQUEST['product-id']));
+        }
+
+        if (isset($_REQUEST['user-id']) && is_numeric($_REQUEST['user-id'])) {
+            $sql .= $wpdb->prepare(' AND user_id = %d', intval($_REQUEST['user-id']));
         }
 
         // Applies the license search box filter
@@ -1001,7 +1015,7 @@ class LicensesList extends WP_List_Table
      */
     private function verifyNonce($nonce)
     {
-        $currentNonce = $_REQUEST['_wpnonce'];
+        $currentNonce = isset($_REQUEST['_wpnonce']) ? $_REQUEST['_wpnonce'] : '';
 
         if (!wp_verify_nonce($currentNonce, $nonce)
             && !wp_verify_nonce($currentNonce, 'bulk-' . $this->_args['plural'])
@@ -1061,12 +1075,16 @@ class LicensesList extends WP_List_Table
         $this->verifyNonce($nonce);
         $this->verifySelection();
 
-        $licenseKeyIds = (array)$_REQUEST['id'];
+        $licenseKeyIds = array_map('absint', (array)$_REQUEST['id']);
         $count         = 0;
 
         foreach ($licenseKeyIds as $licenseKeyId) {
             /** @var LicenseResourceModel $license */
             $license = LicenseResourceRepository::instance()->find($licenseKeyId);
+
+            if (!$license) {
+                continue;
+            }
 
             LicenseResourceRepository::instance()->update($licenseKeyId, array('status' => $status));
 
@@ -1111,7 +1129,7 @@ class LicensesList extends WP_List_Table
         $this->verifyNonce('delete');
         $this->verifySelection();
 
-        $licenseKeyIds = (array)$_REQUEST['id'];
+        $licenseKeyIds = array_map('absint', (array)$_REQUEST['id']);
         $count         = 0;
 
         foreach ($licenseKeyIds as $licenseKeyId) {
@@ -1126,6 +1144,11 @@ class LicensesList extends WP_List_Table
 
             if ($result) {
                 LicenseMetaResourceRepository::instance()->deleteBy(
+                    array(
+                        'license_id' => $license->getId()
+                    )
+                );
+                LicenseActivationsResourceRepository::instance()->deleteBy(
                     array(
                         'license_id' => $license->getId()
                     )
@@ -1155,6 +1178,7 @@ class LicensesList extends WP_List_Table
                 sprintf('admin.php?page=%s', AdminMenus::LICENSES_PAGE)
             )
         );
+        exit();
     }
 
     /**
@@ -1169,12 +1193,12 @@ class LicensesList extends WP_List_Table
 
         if ($type === 'PDF') {
             $this->verifyNonce('export_pdf');
-            do_action('lmfwc_export_license_keys_pdf', (array)$_REQUEST['id']);
+            do_action('lmfwc_export_license_keys_pdf', array_map('absint', (array)$_REQUEST['id']));
         }
 
         if ($type === 'CSV') {
             $this->verifyNonce('export_csv');
-            do_action('lmfwc_export_license_keys_csv', (array)$_REQUEST['id']);
+            do_action('lmfwc_export_license_keys_csv', array_map('absint', (array)$_REQUEST['id']));
         }
     }
 

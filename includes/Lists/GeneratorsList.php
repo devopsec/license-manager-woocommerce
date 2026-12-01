@@ -398,7 +398,7 @@ class GeneratorsList extends WP_List_Table
      */
     private function deleteGenerators()
     {
-        $selectedGenerators = (array)$_REQUEST['id'];
+        $selectedGenerators = array_map('absint', (array)$_REQUEST['id']);
         $generatorsToDelete = array();
 
         foreach ($selectedGenerators as $generatorId) {

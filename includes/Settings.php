@@ -58,7 +58,7 @@ class Settings
             wp_send_json_error( [ 'message' => __( 'Permission denied.' ) ] );
             exit;
         } 
-        $identifier = isset( $_POST['identifier'] ) ? $_POST['identifier'] : '';
+        $identifier = isset( $_POST['identifier'] ) ? sanitize_text_field( wp_unslash( $_POST['identifier'] ) ) : '';
 
         if( $identifier  ==  'generate' ) {
             $page           = isset( $_POST['page'] ) ? intval( $_POST['page'] ) : null;
@@ -87,8 +87,14 @@ class Settings
             
         }
         elseif( $identifier  ==  'migrate' ){
-            $pluginSlug = isset( $_POST['plugin_name'] ) ? $_POST['plugin_name'] : '';
+            $pluginSlug = isset( $_POST['plugin_name'] ) ? sanitize_key( wp_unslash( $_POST['plugin_name'] ) ) : '';
             $result  = $this->migrateData( $pluginSlug );
+
+            if ( is_wp_error( $result ) ) {
+                wp_send_json_error( [ 'message' => $result->get_error_message(), 'percent' => 100 ] );
+                exit;
+            }
+
             wp_send_json_success( $result );
             exit;
         }
@@ -103,14 +109,40 @@ class Settings
         global $wpdb;
         $preserve_ids = isset( $_POST['preserve_ids'] ) ? intval( $_POST['preserve_ids'] ) : 0;
 
-         if ( $preserve_ids ) {
-                LicenseResourceRepository::instance()->truncate();
-                ActivationResourceRepository::instance()->truncate();
-                LicenseMetaResourceRepository::instance()->truncate();
-                GeneratorResourceRepository::instance()->truncate();  
-                ApiResourceRepository::instance()->truncate();
+        if ( 'dlm' !== $pluginSlug ) {
+            return new \WP_Error( 'invalid_plugin', __( 'The selected plugin cannot be migrated.', 'license-manager-for-woocommerce' ) );
+        }
 
+        $sourceTables = array(
+            $wpdb->prefix . 'dlm_licenses',
+            $wpdb->prefix . 'dlm_generators',
+            $wpdb->prefix . 'dlm_api_keys',
+            $wpdb->prefix . 'dlm_license_activations',
+            $wpdb->prefix . 'dlm_license_meta'
+        );
+
+        // Nothing may be truncated unless the source data is there.
+        foreach ( $sourceTables as $sourceTable ) {
+            if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $sourceTable ) ) ) !== $sourceTable ) {
+                return new \WP_Error( 'missing_source', __( 'The data of the selected plugin could not be found.', 'license-manager-for-woocommerce' ) );
             }
+        }
+
+        if ( ! function_exists( 'wc_get_products' ) ) {
+            return new \WP_Error( 'woocommerce_missing', __( 'WooCommerce is not active.', 'license-manager-for-woocommerce' ) );
+        }
+
+        if ( null === self::find3rdPartyDefuse() && (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$sourceTables[0]}" ) > 0 ) {
+            return new \WP_Error( 'missing_key', __( 'The encryption key of the selected plugin could not be found.', 'license-manager-for-woocommerce' ) );
+        }
+
+        if ( $preserve_ids ) {
+            LicenseResourceRepository::instance()->truncate();
+            ActivationResourceRepository::instance()->truncate();
+            LicenseMetaResourceRepository::instance()->truncate();
+            GeneratorResourceRepository::instance()->truncate();
+            ApiResourceRepository::instance()->truncate();
+        }
 
         if ( 'dlm' == $pluginSlug ) {
 
@@ -202,10 +234,6 @@ class Settings
                 ApiResourceRepository::instance()->insert( $row );
             }
 
-            if ( ! function_exists( 'wc_get_products' ) ) {
-                return new WP_Error( 'WooCommerce is not active.' );
-            }
-
             $args = array(
                 'meta_key'     => 'dlm_licensed_product',
                 'meta_value'   => 1,
@@ -281,10 +309,11 @@ class Settings
      * @param $step
      * @param $page
      *
-     * @return bool|\WP_Error
+     * @return array|\WP_Error
      */
     public function doStep( $useProductConf, $generatorId, $page ) {
 
+        // Every handled order gets the complete flag, so the next batch is always the first page.
         $query = array_merge( $this->getOrdersQuery(), [
             'page' => 1,
         ] );
@@ -299,17 +328,16 @@ class Settings
                 sprintf( __( 'No orders found for page %s', 'license-manager-for-woocommerce' ), $page )
             );            
         }
-        $generator      = GeneratorResourceRepository::instance()->find( $generatorId );
-
-        static $productGenerators = [];
-
-        $generated = 0;
+        $generator         = GeneratorResourceRepository::instance()->find( $generatorId );
+        $productGenerators = [];
+        $order_ids         = [];
 
         foreach ( $results->orders as $order ) {
-            $generatedForOrder = 0;
             /* @var \WC_Order $order */
             $skip_order = (bool) $order->get_meta( '_subscription_renewal' ); // Skip renewal orders?
             if ( apply_filters( 'lmfwc_tool_generate_past_order_licenses_skip_order', $skip_order, $order ) ) {
+                $order->update_meta_data( 'lmfwc_order_complete', 1 );
+                $order->save();
                 continue;
             }
             $order_ids[] = $order->get_id();
@@ -318,58 +346,66 @@ class Settings
                     continue;
                 }
                 /* @var \WC_Order_Item_Product $item */
-                $productId = $item->get_product_id();
-                $quantity  = $item->get_quantity();
-                if ( $useProductConf ) {
-                    $product = $item->get_product();
-                    if ( $product ) {
+                $quantity = $item->get_quantity();
+                $product  = $item->get_product();
+
+                // Only licensed products get licenses.
+                if ( ! $product || ! $product->get_meta( 'lmfwc_licensed_product', true ) ) {
+                    continue;
+                }
+
+                $productId = $product->get_id();
+
+                if ( ! array_key_exists( $productId, $productGenerators ) ) {
+                    $productGenerators[ $productId ] = $generator;
+
+                    if ( $useProductConf ) {
                         $productGeneratorId = $product->get_meta( 'lmfwc_licensed_product_assigned_generator' );
+                        $productGenerator   = $productGeneratorId ? GeneratorResourceRepository::instance()->find( $productGeneratorId ) : false;
 
-                        if ( $productGeneratorId ) {
-                            $productGenerator = GeneratorResourceRepository::instance()->find( $productGeneratorId );
-                            if ( ! is_wp_error( $productGenerator ) ) {
-                                $productGenerators[ $productId ] = $productGenerator;
-                            }
+                        if ( $productGenerator ) {
+                            $productGenerators[ $productId ] = $productGenerator;
                         }
                     }
                 }
 
-                if ( ! isset( $productGenerators[ $productId ] ) ) {
-                    if ( ! is_wp_error( $generator ) ) {
-                        $productGenerators[ $productId ] = $generator;
-                    }
+                $itemGenerator = $productGenerators[ $productId ];
+
+                if ( ! $itemGenerator ) {
+                    /* translators: 1: Order item ID, 2: Product ID */
+                    $order->add_order_note( sprintf( __( 'No generator found for order item #%1$d (product #%2$d) via the "Past Orders License Generator" tool.', 'license-manager-for-woocommerce' ), $item->get_id(), $productId ) );
+                    continue;
                 }
 
-                if ( isset( $productGenerators[ $productId ] ) ) {
-                    $licenses = apply_filters( 'lmfwc_generate_license_keys', $quantity, $generator );
+                try {
+                    $licenses = apply_filters( 'lmfwc_generate_license_keys', $quantity, $itemGenerator );
 
-                    if ( ! is_wp_error( $licenses ) ) {
-
-                        $status = apply_filters( 'lmfwc_insert_generated_license_keys',
-                            $item->get_order_id(),
-                            $productId,
-                            $licenses,
-                            LicenseStatus::SOLD,
-                            $generator
-                        );
-
-                        if ( ! is_wp_error( $status ) ) {
-                            $order->add_order_note(
-                                sprintf(
-                                    /* translators: 1: Number of licenses generated, 2: Order item ID, 3: Product ID, 4: Generator ID */
-                                    __( 'Generated %1$d license(s) for order item #%2$d (product #%3$d) with generator #%4$d via the "Past Orders License Generator" tool.', 'license-manager-for-woocommerce' ),
-                                    count( $licenses ),
-                                    $item->get_id(),
-                                    $item->get_product_id(),
-                                    $productGenerators[ $productId ]->getId()
-                                )
-                            );
-                            
-                            $generated ++;
-                        }
-                    }
+                    apply_filters( 'lmfwc_insert_generated_license_keys',
+                        $order->get_id(),
+                        $productId,
+                        $licenses,
+                        LicenseStatus::SOLD,
+                        $itemGenerator
+                    );
+                } catch ( Exception $e ) {
+                    $order->add_order_note( sprintf( __( 'Licenses could not be generated for order item #%1$d (product #%2$d) via the "Past Orders License Generator" tool.', 'license-manager-for-woocommerce' ), $item->get_id(), $productId ) );
+                    continue;
                 }
+
+                $order->add_order_note(
+                    sprintf(
+                        /* translators: 1: Number of licenses generated, 2: Order item ID, 3: Product ID, 4: Generator ID */
+                        __( 'Generated %1$d license(s) for order item #%2$d (product #%3$d) with generator #%4$d via the "Past Orders License Generator" tool.', 'license-manager-for-woocommerce' ),
+                        count( $licenses ),
+                        $item->get_id(),
+                        $productId,
+                        $itemGenerator->getId()
+                    )
+                );
             }
+
+            $order->update_meta_data( 'lmfwc_order_complete', 1 );
+            $order->save();
         }
 
         return $order_ids ? $order_ids : new \WP_Error( 'not_generated', __( 'No licenses generated for this page.', 'license-manager-for-woocommerce' ) );
@@ -407,7 +443,7 @@ class Settings
         $next_page   = $page + 1;
 
         if ( $page === $total_pages ) {
-            $data['next_page'] = $next_page <= $total_pages ? $nextpage : -1;
+            $data['next_page'] = $next_page <= $total_pages ? $next_page : -1;
             $data['message'] = sprintf(
                 /* translators: 1: Current page number, 2: Total number of pages */
                 __( 'Operation Complete (%1$d/%2$d)', 'license-manager-for-woocommerce' ),

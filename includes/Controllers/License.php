@@ -35,34 +35,37 @@ class License
      */
     public function importLicenseKeys()
     {
+        $this->checkCapability();
+
         // Check the nonce.
         check_admin_referer('lmfwc_import_license_keys');
 
+        $post        = wp_unslash($_POST);
         $orderId     = null;
         $productId   = null;
         $userId      = null;
         $status      = LicenseStatusEnum::ACTIVE;
-        $source      = $_POST['source'];
+        $source      = isset($post['source']) ? $post['source'] : '';
         $licenseKeys = array();
         $licenseTags = array();
 
-        if (array_key_exists('order_id', $_POST) && $_POST['order_id']) {
-            $orderId = $_POST['order_id'];
+        if (array_key_exists('order_id', $post) && $post['order_id']) {
+            $orderId = absint($post['order_id']);
         }
 
-        if (array_key_exists('product_id', $_POST) && $_POST['product_id']) {
-            $productId = $_POST['product_id'];
+        if (array_key_exists('product_id', $post) && $post['product_id']) {
+            $productId = absint($post['product_id']);
         }
 
-        if (array_key_exists('user_id', $_POST) && $_POST['user_id']) {
-            $userId = $_POST['user_id'];
+        if (array_key_exists('user_id', $post) && $post['user_id']) {
+            $userId = absint($post['user_id']);
         }
 
-        if (array_key_exists('status', $_POST)
-            && $_POST['status']
-            && in_array($_POST['status'], LicenseStatusEnum::$status)
+        if (array_key_exists('status', $post)
+            && $post['status']
+            && in_array($post['status'], LicenseStatusEnum::$status)
         ) {
-            $status = intval($_POST['status']);
+            $status = intval($post['status']);
         }
 
         if ($source === 'file') {
@@ -70,7 +73,10 @@ class License
         }
 
         elseif ($source === 'clipboard') {
-            $licenseKeys = apply_filters('lmfwc_import_license_keys_clipboard', $_POST['clipboard']);
+            $licenseKeys = apply_filters(
+                'lmfwc_import_license_keys_clipboard',
+                isset($post['clipboard']) && is_string($post['clipboard']) ? $post['clipboard'] : ''
+            );
         }
 
         if (!is_array($licenseKeys) || count($licenseKeys) === 0) {
@@ -79,11 +85,7 @@ class License
             exit();
         }
 
-        if (array_key_exists('tags', $_POST) && $_POST['tags'] !== '') {
-            foreach(explode(',', $_POST['tags']) as $value) {
-                $licenseTags[] = trim($value);
-            }
-        }
+        $licenseTags = $this->parseTags($post);
 
         // Save the imported keys
         try {
@@ -94,8 +96,8 @@ class License
                 $orderId,
                 $productId,
                 $userId,
-                $_POST['valid_for'],
-                $_POST['times_activated_max'],
+                isset($post['valid_for']) ? $post['valid_for'] : null,
+                isset($post['times_activated_max']) ? $post['times_activated_max'] : null,
                 $licenseTags
             );
         } catch (Exception $e) {
@@ -168,10 +170,14 @@ class License
      */
     public function addLicenseKey()
     {
+        $this->checkCapability();
+
         // Check the nonce
         check_admin_referer('lmfwc_add_license_key');
 
-        $status            = absint($_POST['status']);
+        $post              = wp_unslash($_POST);
+        $licenseKey        = isset($post['license_key']) && is_string($post['license_key']) ? $post['license_key'] : '';
+        $status            = isset($post['status']) ? absint($post['status']) : 0;
         $orderId           = null;
         $productId         = null;
         $userId            = null;
@@ -179,33 +185,47 @@ class License
         $expiresAt         = null;
         $timesActivatedMax = null;
 
-        if (array_key_exists('order_id', $_POST) && $_POST['order_id']) {
-            $orderId = $_POST['order_id'];
+        if (array_key_exists('order_id', $post) && $post['order_id']) {
+            $orderId = absint($post['order_id']);
         }
 
-        if (array_key_exists('product_id', $_POST) && $_POST['product_id']) {
-            $productId = $_POST['product_id'];
+        if (array_key_exists('product_id', $post) && $post['product_id']) {
+            $productId = absint($post['product_id']);
         }
 
-        if (array_key_exists('user_id', $_POST) && $_POST['user_id']) {
-            $userId = $_POST['user_id'];
+        if (array_key_exists('user_id', $post) && $post['user_id']) {
+            $userId = absint($post['user_id']);
         }
 
-        if (array_key_exists('valid_for', $_POST) && $_POST['valid_for']) {
-            $validFor  = $_POST['valid_for'];
+        if (array_key_exists('valid_for', $post) && $post['valid_for']) {
+            $validFor  = absint($post['valid_for']);
             $expiresAt = null;
         }
 
-        if (array_key_exists('expires_at', $_POST) && $_POST['expires_at']) {
+        if (array_key_exists('expires_at', $post) && $post['expires_at']) {
             $validFor  = null;
-            $expiresAt = $_POST['expires_at'];
+            $expiresAt = sanitize_text_field($post['expires_at']);
         }
 
-        if (array_key_exists('times_activated_max', $_POST) && $_POST['times_activated_max']) {
-            $timesActivatedMax = absint($_POST['times_activated_max']);
+        if (array_key_exists('times_activated_max', $post) && $post['times_activated_max']) {
+            $timesActivatedMax = absint($post['times_activated_max']);
         }
 
-        if (apply_filters('lmfwc_duplicate', $_POST['license_key'])) {
+        // A sold license with a validity period starts running now.
+        if ($validFor
+            && $expiresAt === null
+            && in_array($status, array(LicenseStatusEnum::SOLD, LicenseStatusEnum::DELIVERED), true)
+        ) {
+            $expiresAt = gmdate('Y-m-d H:i:s', time() + $validFor * DAY_IN_SECONDS);
+        }
+
+        if ($licenseKey === '') {
+            AdminNotice::error(__('There was a problem adding the license key.', 'license-manager-for-woocommerce'));
+            wp_redirect(sprintf('admin.php?page=%s&action=add', AdminMenus::LICENSES_PAGE));
+            exit;
+        }
+
+        if (apply_filters('lmfwc_duplicate', $licenseKey)) {
             AdminNotice::error(__('The license key already exists.', 'license-manager-for-woocommerce'));
             wp_redirect(sprintf('admin.php?page=%s&action=add', AdminMenus::LICENSES_PAGE));
             exit;
@@ -217,8 +237,8 @@ class License
                 'order_id'            => $orderId,
                 'product_id'          => $productId,
                 'user_id'             => $userId,
-                'license_key'         => apply_filters('lmfwc_encrypt', $_POST['license_key']),
-                'hash'                => apply_filters('lmfwc_hash', $_POST['license_key']),
+                'license_key'         => apply_filters('lmfwc_encrypt', $licenseKey),
+                'hash'                => apply_filters('lmfwc_hash', $licenseKey),
                 'expires_at'          => $expiresAt,
                 'valid_for'           => $validFor,
                 'source'              => LicenseSource::IMPORT,
@@ -232,20 +252,18 @@ class License
             $licenseId = $license->getId();
             $errorCreatingMeta = false;
 
-            if (array_key_exists('tags', $_POST) && $_POST['tags'] !== '') {
-                foreach(explode(',', $_POST['tags']) as $value) {
-                    $licenseMeta = LicenseMetaResourceRepository::instance()->insert(
-                        array(
-                            'license_id' => $licenseId,
-                            'meta_key'   => 'license_tag',
-                            'meta_value' => trim($value)
-                        )
-                    );
+            foreach ($this->parseTags($post) as $value) {
+                $licenseMeta = LicenseMetaResourceRepository::instance()->insert(
+                    array(
+                        'license_id' => $licenseId,
+                        'meta_key'   => 'license_tag',
+                        'meta_value' => $value
+                    )
+                );
 
-                    if (!$licenseMeta) {
-                        $errorCreatingMeta = true;
-                        break;
-                    }
+                if (!$licenseMeta) {
+                    $errorCreatingMeta = true;
+                    break;
                 }
             }
 
@@ -289,49 +307,74 @@ class License
      */
     public function updateLicenseKey()
     {
+        $this->checkCapability();
+
         // Check the nonce
         check_admin_referer('lmfwc_update_license_key');
 
-        $licenseId         = absint($_POST['license_id']);
-        $status            = absint($_POST['status']);
+        $post              = wp_unslash($_POST);
+        $licenseId         = isset($post['license_id']) ? absint($post['license_id']) : 0;
+        $licenseKey        = isset($post['license_key']) && is_string($post['license_key']) ? $post['license_key'] : '';
+        $status            = isset($post['status']) ? absint($post['status']) : 0;
         $orderId           = null;
         $productId         = null;
         $userId            = null;
         $validFor          = null;
         $expiresAt         = null;
         $timesActivatedMax = null;
+        $deleteMetaVals    = array();
+        $addMetaVals       = array();
 
         /** @var LicenseResourceModel $oldLicense */
         $oldLicense = LicenseResourceRepository::instance()->find($licenseId);
 
-        if (array_key_exists('order_id', $_POST) && $_POST['order_id']) {
-            $orderId = $_POST['order_id'];
+        if (!$oldLicense || $licenseKey === '') {
+            AdminNotice::error(__('There was a problem updating the license key.', 'license-manager-for-woocommerce'));
+            wp_redirect(sprintf('admin.php?page=%s&action=edit&id=%d', AdminMenus::LICENSES_PAGE, $licenseId));
+            exit;
         }
 
-        if (array_key_exists('product_id', $_POST) && $_POST['product_id']) {
-            $productId = $_POST['product_id'];
+        if (array_key_exists('order_id', $post) && $post['order_id']) {
+            $orderId = absint($post['order_id']);
         }
 
-        if (array_key_exists('user_id', $_POST) && $_POST['user_id']) {
-            $userId = $_POST['user_id'];
+        if (array_key_exists('product_id', $post) && $post['product_id']) {
+            $productId = absint($post['product_id']);
         }
 
-        if (array_key_exists('valid_for', $_POST) && $_POST['valid_for']) {
-            $validFor  = $_POST['valid_for'];
+        if (array_key_exists('user_id', $post) && $post['user_id']) {
+            $userId = absint($post['user_id']);
+        }
+
+        if (array_key_exists('valid_for', $post) && $post['valid_for']) {
+            $validFor  = absint($post['valid_for']);
             $expiresAt = null;
         }
 
-        if (array_key_exists('expires_at', $_POST) && $_POST['expires_at']) {
+        if (array_key_exists('expires_at', $post) && $post['expires_at']) {
             $validFor  = null;
-            $expiresAt = $_POST['expires_at'];
+            $expiresAt = sanitize_text_field($post['expires_at']);
+
+            // Keep the stored time of day when the date was not changed.
+            if ($oldLicense->getExpiresAt()) {
+                try {
+                    $oldExpiresAt = new \DateTime($oldLicense->getExpiresAt());
+
+                    if ($oldExpiresAt->format('Y-m-d') === $expiresAt) {
+                        $expiresAt = $oldLicense->getExpiresAt();
+                    }
+                } catch (Exception $e) {
+                    $expiresAt = sanitize_text_field($post['expires_at']);
+                }
+            }
         }
 
-        if (array_key_exists('times_activated_max', $_POST) && $_POST['times_activated_max']) {
-            $timesActivatedMax = absint($_POST['times_activated_max']);
+        if (array_key_exists('times_activated_max', $post) && $post['times_activated_max']) {
+            $timesActivatedMax = absint($post['times_activated_max']);
         }
 
         // Check for duplicates
-        if (apply_filters('lmfwc_duplicate', $_POST['license_key'], $licenseId)) {
+        if (apply_filters('lmfwc_duplicate', $licenseKey, $licenseId)) {
             AdminNotice::error(__('The license key already exists.', 'license-manager-for-woocommerce'));
             wp_redirect(sprintf('admin.php?page=%s&action=edit&id=%d', AdminMenus::LICENSES_PAGE, $licenseId));
             exit;
@@ -349,11 +392,11 @@ class License
                 'order_id'            => $orderId,
                 'product_id'          => $productId,
                 'user_id'             => $userId,
-                'license_key'         => apply_filters('lmfwc_encrypt', $_POST['license_key']),
-                'hash'                => apply_filters('lmfwc_hash', $_POST['license_key']),
+                'license_key'         => apply_filters('lmfwc_encrypt', $licenseKey),
+                'hash'                => apply_filters('lmfwc_hash', $licenseKey),
                 'expires_at'          => $expiresAt,
                 'valid_for'           => $validFor,
-                'source'              => $_POST['source'],
+                'source'              => isset($post['source']) ? absint($post['source']) : $oldLicense->getSource(),
                 'status'              => $status,
                 'times_activated_max' => $timesActivatedMax
             )
@@ -362,53 +405,46 @@ class License
         if ($license) {
             $licenseId = $license->getId();
             $errorUpdatingMeta = false;
+            $oldMetaVals = array();
 
-            if (array_key_exists('tags', $_POST) && $_POST['tags'] !== '') {
-                $oldMetaVals = array();
-                $newMetaVals = array();
+            foreach (LicenseMetaResourceRepository::instance()->findAllBy(
+                array(
+                    'license_id' => $licenseId,
+                    'meta_key' => 'license_tag'
+                )
+            ) as $metaRow) {
+                $oldMetaVals[] = $metaRow->getMetaValue();
+            }
 
-                foreach (LicenseMetaResourceRepository::instance()->findAllBy(
+            $newMetaVals    = $this->parseTags($post);
+            $deleteMetaVals = array_diff($oldMetaVals, $newMetaVals);
+            $addMetaVals    = array_diff($newMetaVals, $oldMetaVals);
+
+            foreach ($deleteMetaVals as $value) {
+                $deleteResult = LicenseMetaResourceRepository::instance()->deleteBy(
                     array(
                         'license_id' => $licenseId,
-                        'meta_key' => 'license_tag'
+                        'meta_key' => 'license_tag',
+                        'meta_value' => $value
                     )
-                ) as $metaRow) {
-                    $oldMetaVals[] = $metaRow->getMetaValue();
+                );
+                if (!$deleteResult) {
+                    $errorUpdatingMeta = true;
+                    break;
                 }
-
-                foreach(explode(',', $_POST['tags']) as $value) {
-                    $newMetaVals[] = trim($value);
-                }
-
-                $deleteMetaVals = array_diff($oldMetaVals, $newMetaVals);
-                $addMetaVals = array_diff($newMetaVals, $oldMetaVals);
-
-                foreach ($deleteMetaVals as $value) {
-                    $deleteResult = LicenseMetaResourceRepository::instance()->deleteBy(
+            }
+            if ($errorUpdatingMeta === false) {
+                foreach ($addMetaVals as $value) {
+                    $licenseMeta = LicenseMetaResourceRepository::instance()->insert(
                         array(
                             'license_id' => $licenseId,
                             'meta_key' => 'license_tag',
                             'meta_value' => $value
                         )
                     );
-                    if (!$deleteResult) {
+                    if (!$licenseMeta) {
                         $errorUpdatingMeta = true;
                         break;
-                    }
-                }
-                if ($errorUpdatingMeta === false) {
-                    foreach ($addMetaVals as $value) {
-                        $licenseMeta = LicenseMetaResourceRepository::instance()->insert(
-                            array(
-                                'license_id' => $licenseId,
-                                'meta_key' => 'license_tag',
-                                'meta_value' => $value
-                            )
-                        );
-                        if (!$licenseMeta) {
-                            $errorUpdatingMeta = true;
-                            break;
-                        }
                     }
                 }
             }
@@ -416,7 +452,7 @@ class License
             if ($errorUpdatingMeta === true) {
                 // rollback changes
                 foreach ($addMetaVals as $value) {
-                    LicenseResourceRepository::instance()->deleteBy(
+                    LicenseMetaResourceRepository::instance()->deleteBy(
                         array(
                             'license_id' => $licenseId,
                             'meta_key' => 'license_tag',
@@ -425,7 +461,7 @@ class License
                     );
                 }
                 foreach ($deleteMetaVals as $value) {
-                    LicenseResourceRepository::instance()->insert(
+                    LicenseMetaResourceRepository::instance()->insert(
                         array(
                             'license_id' => $licenseId,
                             'meta_key' => 'license_tag',
@@ -461,10 +497,8 @@ class License
      */
     public function showLicenseKey()
     {
-        // Check if the current user has the required capability
-        if (!current_user_can('manage_woocommerce')) {
-            wp_die(esc_html__('Invalid request.', 'license-manager-for-woocommerce'));
-        }
+        // Shop managers reveal license keys on the order screen.
+        $this->checkCapability('manage_woocommerce');
 
         // Validate request.
         check_ajax_referer('lmfwc_show_license_key', 'show');
@@ -474,7 +508,11 @@ class License
         }
 
         /** @var LicenseResourceModel $license */
-        $license = LicenseResourceRepository::instance()->findBy(array('id' => $_POST['id']));
+        $license = LicenseResourceRepository::instance()->find(isset($_POST['id']) ? absint($_POST['id']) : 0);
+
+        if (!$license) {
+            wp_send_json_error(__('Invalid license key ID', 'license-manager-for-woocommerce'), 404);
+        }
 
         wp_send_json($license->getDecryptedLicenseKey());
 
@@ -486,10 +524,8 @@ class License
      */
     public function showAllLicenseKeys()
     {
-        // Check if the current user has the required capability
-        if (!current_user_can('manage_woocommerce')) {
-            wp_die(esc_html__('Invalid request.', 'license-manager-for-woocommerce'));
-        }
+        // Shop managers reveal license keys on the order screen.
+        $this->checkCapability('manage_woocommerce');
 
         // Validate request.
         check_ajax_referer('lmfwc_show_all_license_keys', 'show_all');
@@ -499,14 +535,67 @@ class License
         }
 
         $licenseKeysIds = array();
+        $requestedIds   = json_decode(isset($_POST['ids']) ? wp_unslash($_POST['ids']) : '');
 
-        foreach (json_decode($_POST['ids']) as $licenseKeyId) {
+        if (!is_array($requestedIds)) {
+            $requestedIds = array();
+        }
+
+        foreach ($requestedIds as $licenseKeyId) {
+            $licenseKeyId = absint($licenseKeyId);
+
             /** @var LicenseResourceModel $license */
             $license = LicenseResourceRepository::instance()->find($licenseKeyId);
+
+            if (!$license) {
+                continue;
+            }
 
             $licenseKeysIds[$licenseKeyId] = $license->getDecryptedLicenseKey();
         }
 
         wp_send_json($licenseKeysIds);
+    }
+
+    /**
+     * Stops the request unless the current user has the given capability.
+     *
+     * @param string $capability
+     */
+    private function checkCapability($capability = 'manage_options')
+    {
+        if (!current_user_can($capability)) {
+            wp_die(
+                esc_html__('Insufficient permission', 'license-manager-for-woocommerce'),
+                '',
+                array('response' => 403)
+            );
+        }
+    }
+
+    /**
+     * Returns the unique, non-empty tags of the comma separated "tags" field.
+     *
+     * @param array $post Unslashed request data.
+     *
+     * @return array
+     */
+    private function parseTags($post)
+    {
+        $tags = array();
+
+        if (!isset($post['tags']) || !is_string($post['tags'])) {
+            return $tags;
+        }
+
+        foreach (explode(',', $post['tags']) as $value) {
+            $value = trim($value);
+
+            if ($value !== '') {
+                $tags[] = $value;
+            }
+        }
+
+        return array_values(array_unique($tags));
     }
 }
