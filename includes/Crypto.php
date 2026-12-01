@@ -7,6 +7,7 @@ use Defuse\Crypto\Exception\EnvironmentIsBrokenException;
 use Defuse\Crypto\Key;
 use Defuse\Crypto\Crypto as DefuseCrypto;
 use Defuse\Crypto\Exception\WrongKeyOrModifiedCiphertextException;
+use Exception;
 
 defined('ABSPATH') || exit;
 
@@ -127,6 +128,10 @@ class Crypto
      */
     public function encrypt($value)
     {
+        if (!$this->keyAscii) {
+            throw new Exception('The encryption key of License Manager for WooCommerce is missing.');
+        }
+
         return DefuseCrypto::encrypt($value, $this->loadEncryptionKeyFromConfig());
     }
 
@@ -146,6 +151,11 @@ class Crypto
             return '';
         }
 
+        // Without the encryption key nothing can be decrypted.
+        if (!$this->keyAscii) {
+            return null;
+        }
+
         try {
             return DefuseCrypto::decrypt($cipher, $this->loadEncryptionKeyFromConfig());
         } catch (WrongKeyOrModifiedCiphertextException $ex) {
@@ -163,6 +173,10 @@ class Crypto
      */
     public function hash($value)
     {
+        if (!$this->keySecret) {
+            throw new Exception('The secret key of License Manager for WooCommerce is missing.');
+        }
+
         return hash_hmac('sha256', $value, $this->keySecret);
     }
 

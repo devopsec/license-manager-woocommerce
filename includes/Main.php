@@ -239,6 +239,28 @@ final class Main extends Singleton
     }
 
     /**
+     * Warns administrators when the cryptographic secrets cannot be found.
+     *
+     * @return void
+     */
+    public function missingSecretsNotice()
+    {
+        if (!current_user_can('manage_options') || !Setup::secretsAreMissing()) {
+            return;
+        }
+
+        printf(
+            '<div class="notice notice-error"><p><strong>%s</strong> %s</p></div>',
+            esc_html__('License Manager for WooCommerce:', 'license-manager-for-woocommerce'),
+            sprintf(
+                /* translators: %s: directory of the secret files */
+                esc_html__('the files defuse.txt and secret.txt are missing from %s. License keys cannot be decrypted or validated without them. Restore the files from your backup. New files are only created while no license keys exist, by deactivating and activating the plugin.', 'license-manager-for-woocommerce'),
+                '<code>' . esc_html(Setup::getSecretsDirectory()) . '</code>'
+            )
+        );
+    }
+
+    /**
      * Add additional links to the plugin row meta.
      *
      * @param array  $links Array of already present links
@@ -289,6 +311,7 @@ final class Main extends Singleton
         );
 
         add_action('admin_enqueue_scripts', array($this, 'adminEnqueueScripts'));
+        add_action('admin_notices', array($this, 'missingSecretsNotice'));
         add_filter('plugin_row_meta', array($this, 'pluginRowMeta'), 10, 2);
     }
 
@@ -316,7 +339,7 @@ final class Main extends Singleton
         new ApiKeyController();
         new Api\Setup();
 
-        if ($this->isPluginActive('woocommerce/woocommerce.php')) {
+        if (class_exists('WooCommerce')) {
             new Integrations\WooCommerce\Controller();
         }
 
@@ -361,17 +384,5 @@ final class Main extends Singleton
             10,
             1
         );
-    }
-
-    /**
-     * Checks if a plugin is active.
-     *
-     * @param string $pluginName
-     *
-     * @return bool
-     */
-    private function isPluginActive($pluginName)
-    {
-        return in_array($pluginName, apply_filters('active_plugins', get_option('active_plugins')));
     }
 }

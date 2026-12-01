@@ -39,7 +39,7 @@ class Setup
     /**
      * @var int
      */
-    const DB_VERSION = 110;
+    const DB_VERSION = 111;
 
     /**
      * Installation script.
@@ -72,9 +72,18 @@ class Setup
             $table1  = $wpdb->prefix . self::LICENSES_TABLE_NAME;
             $table2  = $wpdb->prefix . self::GENERATORS_TABLE_NAME;
             $table3  = $wpdb->prefix . self::API_KEYS_TABLE_NAME;
-            $wpdb->query("ALTER TABLE `{$table1}` RENAME COLUMN `activations_limit` TO `times_activated_max`;");
-            $wpdb->query("ALTER TABLE `{$table2}` RENAME COLUMN `activations_limit` TO `times_activated_max`;");
-            $wpdb->query("ALTER TABLE `{$table3}` DROP COLUMN `endpoints`;");
+
+            // Only tables created by old versions still have these columns.
+            foreach (array($table1, $table2) as $table) {
+                if ($wpdb->get_var("SHOW COLUMNS FROM `{$table}` LIKE 'activations_limit'")) {
+                    $wpdb->query("ALTER TABLE `{$table}` RENAME COLUMN `activations_limit` TO `times_activated_max`;");
+                }
+            }
+
+            if ($wpdb->get_var("SHOW COLUMNS FROM `{$table3}` LIKE 'endpoints'")) {
+                $wpdb->query("ALTER TABLE `{$table3}` DROP COLUMN `endpoints`;");
+            }
+
             update_option('lmfwc_table_check', true);
         }
     }
@@ -85,6 +94,11 @@ class Setup
     public static function uninstall()
     {
         global $wpdb;
+
+        // License keys cannot be restored, so they are only removed on request.
+        if (!defined('LMFWC_REMOVE_ALL_DATA') || true !== LMFWC_REMOVE_ALL_DATA) {
+            return;
+        }
 
         $tables = array(
             $wpdb->prefix . self::LICENSES_TABLE_NAME,
@@ -102,6 +116,7 @@ class Setup
         delete_option('lmfwc_settings_woocommerce');
         delete_option('lmfwc_settings_tools');
         delete_option('lmfwc_db_version');
+        delete_option('lmfwc_table_check');
     }
 
     /**
@@ -169,7 +184,11 @@ class Setup
                 `created_by` BIGINT(20) UNSIGNED NULL DEFAULT NULL,
                 `updated_at` DATETIME NULL DEFAULT NULL,
                 `updated_by` BIGINT(20) UNSIGNED NULL DEFAULT NULL,
-                PRIMARY KEY (`id`)
+                PRIMARY KEY (`id`),
+                KEY `hash` (`hash`(64)),
+                KEY `order_id` (`order_id`),
+                KEY `user_id` (`user_id`),
+                KEY `product_status` (`product_id`, `status`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
         ");
 
@@ -225,7 +244,9 @@ class Setup
                 `created_by` BIGINT(20) UNSIGNED NULL DEFAULT NULL,
                 `updated_at` DATETIME NULL DEFAULT NULL,
                 `updated_by` BIGINT(20) UNSIGNED NULL DEFAULT NULL,
-                PRIMARY KEY (`meta_id`)
+                PRIMARY KEY (`meta_id`),
+                KEY `license_id` (`license_id`),
+                KEY `meta_key` (`meta_key`(191))
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8
         ");
 
@@ -242,7 +263,9 @@ class Setup
                 `created_at` DATETIME NULL DEFAULT NULL,
                 `updated_at` DATETIME NULL DEFAULT NULL,
                 `deactivated_at` DATETIME NULL DEFAULT NULL,
-                PRIMARY KEY (`id`)
+                PRIMARY KEY (`id`),
+                KEY `license_id` (`license_id`),
+                KEY `token` (`token`(64))
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
             " );
     }
@@ -252,6 +275,7 @@ class Setup
      * if needed.
      *
      * @throws EnvironmentIsBrokenException
+     * @throws Exception
      */
     public static function setDefaultFilesAndFolders()
     {
@@ -265,81 +289,111 @@ class Setup
             return;
         }
 
-        $uploads      = wp_upload_dir(null, false);
-        $dirLmfwc     = $uploads['basedir'] . '/lmfwc-files';
+        $dirLmfwc     = self::getSecretsDirectory();
         $fileHtaccess = $dirLmfwc . '/.htaccess';
+        $fileIndex    = $dirLmfwc . '/index.php';
         $fileDefuse   = $dirLmfwc . '/defuse.txt';
         $fileSecret   = $dirLmfwc . '/secret.txt';
-
-        $oldUmask = umask(0);
+        $denyAccess   = "<IfModule mod_authz_core.c>\n    Require all denied\n</IfModule>\n"
+            . "<IfModule !mod_authz_core.c>\n    Order deny,allow\n    Deny from all\n</IfModule>\n";
 
         // wp-contents/lmfwc-files/
-        if (!file_exists($dirLmfwc)) {
-            @mkdir($dirLmfwc, 0775, true);
-        } else {
-            $permsDirLmfwc = substr(sprintf('%o', fileperms($dirLmfwc)), -4);
-
-            if ($permsDirLmfwc != '0775') {
-                @chmod($permsDirLmfwc, 0775);
-            }
+        if (!file_exists($dirLmfwc) && !wp_mkdir_p($dirLmfwc)) {
+            throw new Exception(sprintf('License Manager for WooCommerce could not create the directory %s.', $dirLmfwc));
         }
+
+        @chmod($dirLmfwc, 0700);
 
         // wp-contents/lmfwc-files/.htaccess
-        if (!file_exists($fileHtaccess)) {
-            $fileHandle = @fopen($fileHtaccess, 'w');
-
-            if ($fileHandle) {
-                fwrite($fileHandle, 'deny from all');
-                fclose($fileHandle);
-            }
-
-            @chmod($fileHtaccess, 0664);
-        } else {
-            $permsFileHtaccess = substr(sprintf('%o', fileperms($fileHtaccess)), -4);
-
-            if ($permsFileHtaccess != '0664') {
-                @chmod($permsFileHtaccess, 0664);
-            }
+        if (!file_exists($fileHtaccess) || trim((string)@file_get_contents($fileHtaccess)) === 'deny from all') {
+            @file_put_contents($fileHtaccess, $denyAccess);
         }
 
+        @chmod($fileHtaccess, 0644);
+
+        // wp-contents/lmfwc-files/index.php
+        if (!file_exists($fileIndex)) {
+            @file_put_contents($fileIndex, "<?php\n// Silence is golden.\n");
+        }
+
+        // New secrets would make the existing license keys unreadable.
+        $createSecrets = !self::hasLicenses();
+
         // wp-contents/lmfwc-files/defuse.txt
-        if (!file_exists($fileDefuse)) {
-            $defuse = DefuseCryptoKey::createNewRandomKey();
-            $fileHandle = @fopen($fileDefuse, 'w');
-
-            if ($fileHandle) {
-                fwrite($fileHandle, $defuse->saveToAsciiSafeString());
-                fclose($fileHandle);
-            }
-
-            @chmod($fileDefuse, 0664);
-        } else {
-            $permsFileDefuse = substr(sprintf('%o', fileperms($fileDefuse)), -4);
-
-            if ($permsFileDefuse != '0664') {
-                @chmod($permsFileDefuse, 0664);
-            }
+        if (!file_exists($fileDefuse) && $createSecrets) {
+            self::writeSecretFile($fileDefuse, DefuseCryptoKey::createNewRandomKey()->saveToAsciiSafeString());
         }
 
         // wp-contents/lmfwc-files/secret.txt
-        if (!file_exists($fileSecret)) {
-            $fileHandle = @fopen($fileSecret, 'w');
-
-            if ($fileHandle) {
-                fwrite($fileHandle, bin2hex(openssl_random_pseudo_bytes(32)));
-                fclose($fileHandle);
-            }
-
-            @chmod($fileSecret, 0664);
-        } else {
-            $permsFileSecret = substr(sprintf('%o', fileperms($fileSecret)), -4);
-
-            if ($permsFileSecret != '0664') {
-                @chmod($permsFileSecret, 0664);
-            }
+        if (!file_exists($fileSecret) && $createSecrets) {
+            self::writeSecretFile($fileSecret, bin2hex(random_bytes(32)));
         }
 
-        umask($oldUmask);
+        foreach (array($fileDefuse, $fileSecret) as $file) {
+            if (file_exists($file)) {
+                @chmod($file, 0600);
+            }
+        }
+    }
+
+    /**
+     * Retrieves the directory which holds the cryptographic secrets.
+     *
+     * @return string
+     */
+    public static function getSecretsDirectory()
+    {
+        $uploads = wp_upload_dir(null, false);
+
+        return $uploads['basedir'] . '/lmfwc-files';
+    }
+
+    /**
+     * Checks whether a cryptographic secret is neither defined as a constant nor present as a file.
+     *
+     * @return bool
+     */
+    public static function secretsAreMissing()
+    {
+        $dirLmfwc = self::getSecretsDirectory();
+
+        return (!defined('LMFWC_PLUGIN_DEFUSE') && !file_exists($dirLmfwc . '/defuse.txt'))
+            || (!defined('LMFWC_PLUGIN_SECRET') && !file_exists($dirLmfwc . '/secret.txt'));
+    }
+
+    /**
+     * Checks whether the licenses table holds at least one license key.
+     *
+     * @return bool
+     */
+    private static function hasLicenses()
+    {
+        global $wpdb;
+
+        $table = $wpdb->prefix . self::LICENSES_TABLE_NAME;
+
+        if ($wpdb->get_var("SHOW TABLES LIKE '{$table}'") !== $table) {
+            return false;
+        }
+
+        return (bool)$wpdb->get_var("SELECT 1 FROM {$table} LIMIT 1");
+    }
+
+    /**
+     * Writes a cryptographic secret to a file only its owner can read.
+     *
+     * @param string $file
+     * @param string $secret
+     *
+     * @throws Exception
+     */
+    private static function writeSecretFile($file, $secret)
+    {
+        if (@file_put_contents($file, $secret, LOCK_EX) === false) {
+            throw new Exception(sprintf('License Manager for WooCommerce could not write the file %s.', $file));
+        }
+
+        @chmod($file, 0600);
     }
 
     /**
@@ -407,10 +461,10 @@ class Setup
             )
         );
 
-        // The defaults for the Setting API.
-        update_option('lmfwc_settings_general', $defaultSettingsGeneral);
-        update_option('lmfwc_settings_woocommerce', $defaultSettingsWooCommerce);
-        update_option('lmfwc_settings_tools', $defaultSettingsTools);
+        // The defaults for the Setting API. Existing settings are kept.
+        add_option('lmfwc_settings_general', $defaultSettingsGeneral);
+        add_option('lmfwc_settings_woocommerce', $defaultSettingsWooCommerce);
+        add_option('lmfwc_settings_tools', $defaultSettingsTools);
 
         // Only a fresh installation is stamped with the current version. An existing
         // installation keeps its version, so that pending migrations still run.
