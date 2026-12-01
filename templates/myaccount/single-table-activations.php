@@ -101,28 +101,31 @@ use LicenseManagerForWooCommerce\Settings;
                             ?>
                         </td>
                         <td>
-                            <?php if (Settings::get('lmfwc_allow_users_to_deactivate', Settings::SECTION_WOOCOMMERCE)) : ?>
+                            <?php if ($activation->getDeactivatedAt() && Settings::get('lmfwc_allow_users_to_activate', Settings::SECTION_WOOCOMMERCE)) : ?>
                                 <form method="post" style="display: inline-block; margin: 0;">
                                     <input type="hidden" name="token" value="<?php echo esc_attr($activation->getToken()); ?>" />
-                                    <?php if ($activation->getDeactivatedAt()) : ?>
-                                        <input type="hidden" name="action" value="reactivate">
-                                        <?php wp_nonce_field('lmfwc_myaccount_reactivate_license'); ?>
-                                        <button class="button" type="submit"><?php esc_html_e('Reactivate', 'license-manager-for-woocommerce'); ?></button>
-                                    <?php else : ?>
-                                        <input type="hidden" name="action" value="deactivate">
-                                        <?php wp_nonce_field('lmfwc_myaccount_deactivate_license'); ?>
-                                        <button class="button" type="submit"><?php esc_html_e('Deactivate', 'license-manager-for-woocommerce'); ?></button>
-                                    <?php endif; ?>
+                                    <input type="hidden" name="action" value="reactivate">
+                                    <?php wp_nonce_field('lmfwc_myaccount_reactivate_license'); ?>
+                                    <button class="button" type="submit"><?php esc_html_e('Reactivate', 'license-manager-for-woocommerce'); ?></button>
+                                </form>
+                            <?php elseif (!$activation->getDeactivatedAt() && Settings::get('lmfwc_allow_users_to_deactivate', Settings::SECTION_WOOCOMMERCE)) : ?>
+                                <form method="post" style="display: inline-block; margin: 0;">
+                                    <input type="hidden" name="token" value="<?php echo esc_attr($activation->getToken()); ?>" />
+                                    <input type="hidden" name="action" value="deactivate">
+                                    <?php wp_nonce_field('lmfwc_myaccount_deactivate_license'); ?>
+                                    <button class="button" type="submit"><?php esc_html_e('Deactivate', 'license-manager-for-woocommerce'); ?></button>
                                 </form>
                             <?php endif; ?>
 
-                            <form method="post" style="display: inline-block; margin: 0;">
-                                <input type="hidden" name="activation_id" value="<?php echo esc_attr($activation->getId()); ?>" />
-                                <input type="hidden" name="license_id" value="<?php echo esc_attr($activation->getLicenseId()); ?>" />
-                                <input type="hidden" name="action" value="delete">
-                                <?php wp_nonce_field('lmfwc_myaccount_delete_license'); ?>
-                                <button class="button" type="submit"><?php esc_html_e('Delete', 'license-manager-for-woocommerce'); ?></button>
-                            </form>
+                            <?php if ($activation->getDeactivatedAt() || Settings::get('lmfwc_allow_users_to_deactivate', Settings::SECTION_WOOCOMMERCE)) : ?>
+                                <form method="post" style="display: inline-block; margin: 0;">
+                                    <input type="hidden" name="activation_id" value="<?php echo esc_attr($activation->getId()); ?>" />
+                                    <input type="hidden" name="license_id" value="<?php echo esc_attr($activation->getLicenseId()); ?>" />
+                                    <input type="hidden" name="action" value="delete">
+                                    <?php wp_nonce_field('lmfwc_myaccount_delete_license'); ?>
+                                    <button class="button" type="submit"><?php esc_html_e('Delete', 'license-manager-for-woocommerce'); ?></button>
+                                </form>
+                            <?php endif; ?>
                         </td>
                     </tr>
                 <?php endforeach; ?>

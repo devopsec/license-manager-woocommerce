@@ -344,3 +344,53 @@ function lmfwc_expiration_format() {
         return $additional_tags;
     }
 endif;
+
+/**
+ * Requests a rewrite rules flush when the "My account" endpoint setting changes.
+ *
+ * The flush runs on the next request, after the endpoint has (or has not) been registered.
+ *
+ * @param mixed $oldValue
+ * @param mixed $value
+ *
+ * @return void
+ */
+function lmfwc_request_rewrite_rules_flush($oldValue, $value)
+{
+    $wasEnabled = is_array($oldValue) && !empty($oldValue['lmfwc_enable_my_account_endpoint']);
+    $isEnabled  = is_array($value) && !empty($value['lmfwc_enable_my_account_endpoint']);
+
+    if ($wasEnabled !== $isEnabled) {
+        update_option('lmfwc_flush_rewrite_rules', 1);
+    }
+}
+add_action('update_option_' . Settings::SECTION_WOOCOMMERCE, 'lmfwc_request_rewrite_rules_flush', 10, 2);
+
+/**
+ * Requests a rewrite rules flush after the plugin has been activated.
+ *
+ * @param string $plugin
+ *
+ * @return void
+ */
+function lmfwc_request_rewrite_rules_flush_on_activation($plugin)
+{
+    if ($plugin === plugin_basename(LMFWC_PLUGIN_FILE)) {
+        update_option('lmfwc_flush_rewrite_rules', 1);
+    }
+}
+add_action('activated_plugin', 'lmfwc_request_rewrite_rules_flush_on_activation', 10, 1);
+
+/**
+ * Flushes the rewrite rules once, after the endpoints of this request have been registered.
+ *
+ * @return void
+ */
+function lmfwc_flush_rewrite_rules()
+{
+    if (get_option('lmfwc_flush_rewrite_rules')) {
+        delete_option('lmfwc_flush_rewrite_rules');
+        flush_rewrite_rules();
+    }
+}
+add_action('init', 'lmfwc_flush_rewrite_rules', 999);

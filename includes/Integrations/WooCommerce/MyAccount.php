@@ -5,6 +5,8 @@ namespace LicenseManagerForWooCommerce\Integrations\WooCommerce;
 use Dompdf\Dompdf;
 use Exception;
 use LicenseManagerForWooCommerce\Settings;
+use LicenseManagerForWooCommerce\Models\Resources\License;
+use LicenseManagerForWooCommerce\Models\Resources\LicenseActivation;
 use LicenseManagerForWooCommerce\Repositories\Resources\License as LicenseResourceRepository;
 use LicenseManagerForWooCommerce\Repositories\Resources\LicenseActivations as ActivationResourceRepository;
 use LicenseManagerForWooCommerce\Enums\ActivationProcessor;
@@ -24,95 +26,259 @@ class MyAccount
         add_action( 'woocommerce_account_view-license-keys_endpoint', array( $this, 'viewLicenseKeys'));
         add_action( 'lmfwc_myaccount_licenses_single_page_end',       array( $this, 'addSingleLicenseActivationsTable' ), 10, 5 );
         add_action( 'wp_loaded',                                      array( $this, 'handleCustomActions'));
-        flush_rewrite_rules(true);
     }
 
+    /**
+     * Handles the license and activation forms of the "My account" pages.
+     *
+     * @return void
+     */
     public function handleCustomActions() {
+        $action = $this->getPostedString('action');
+        $nonce  = $this->getPostedString('_wpnonce');
 
-        $user = wp_get_current_user();
-        if (!$user) {
+        if ($action === '' || $nonce === '' || !is_user_logged_in()) {
             return;
         }
 
-        $action    = isset( $_POST['lmfwc_action'] ) ? sanitize_text_field( $_POST['lmfwc_action'] ) : '';
-        if (array_key_exists('action', $_POST)) {
-            $licenseKey =  isset( $_POST['license'] )  ? sanitize_text_field( $_POST['license']) : '';
-
-            if ($_POST['action'] === 'activate' && Settings::get('lmfwc_allow_users_to_activate' , Settings::SECTION_WOOCOMMERCE)) {
-                $nonce = wp_verify_nonce($_POST['_wpnonce'], 'lmfwc_myaccount_activate_license');
-                if ($nonce) {
-                    $args = array();
-                    $args['source'] = ActivationProcessor::WEB;
-                    $activate = lmfwc_activate_license($licenseKey,$args);
-                    if( is_wp_error ( $activate ) ){
-                        wc_add_notice(__('License Key is Expired .' , 'license-manager-for-woocommerce'), 'error');
-                    }
-
+        switch ($action) {
+            case 'activate':
+                if (Settings::get('lmfwc_allow_users_to_activate', Settings::SECTION_WOOCOMMERCE)
+                    && wp_verify_nonce($nonce, 'lmfwc_myaccount_activate_license')
+                ) {
+                    $this->activateLicense($this->getPostedString('license'));
                 }
-            }
-
-
-
-            if ($_POST['action'] === 'deactivate' && Settings::get('lmfwc_allow_users_to_deactivate' , Settings::SECTION_WOOCOMMERCE)) {
-                $token      = $_POST['token'];
-                $optional = '';
-                $args = array( 
-                     'token' => $token 
-                );
-                $nonce = wp_verify_nonce($_POST['_wpnonce'],'lmfwc_myaccount_deactivate_license');
-                if ($nonce) {
-                    try {
-                        lmfwc_deactivate_license( $optional, $args);
-                    }
-                    catch (Exception $e) {
-                    }
+                break;
+            case 'deactivate':
+                if (Settings::get('lmfwc_allow_users_to_deactivate', Settings::SECTION_WOOCOMMERCE)
+                    && wp_verify_nonce($nonce, 'lmfwc_myaccount_deactivate_license')
+                ) {
+                    $this->deactivateActivation($this->getPostedString('token'));
                 }
-            }
-
-            if ($_POST['action'] === 'reactivate') {
-
-                $token      = $_POST['token'];
-                $nonce = wp_verify_nonce($_POST['_wpnonce'],'lmfwc_myaccount_reactivate_license');
-
-                if ($nonce) {
-                    try {
-                        $reactivation = lmfwc_reactivate_license($token);
-                        if( is_wp_error ( $reactivation ) ){
-
-                            wc_add_notice(__('License Key is Expired Cannot be Reactivate. ' , 'license-manager-for-woocommerce'), 'error');
-                        }
-                    }
-                    catch (Exception $e) {
-                    }
+                break;
+            case 'reactivate':
+                if (Settings::get('lmfwc_allow_users_to_activate', Settings::SECTION_WOOCOMMERCE)
+                    && wp_verify_nonce($nonce, 'lmfwc_myaccount_reactivate_license')
+                ) {
+                    $this->reactivateActivation($this->getPostedString('token'));
                 }
-            }
-            
-            if ($_POST['action'] === 'delete') {
-
-               $activation_id = isset($_POST['activation_id']) ? $_POST['activation_id'] : '';
-               $license_id = isset($_POST['license_id']) ? $_POST['license_id'] : '';
-
-               $nonce = wp_verify_nonce($_POST['_wpnonce'],'lmfwc_myaccount_delete_license');
-
-               if ($nonce) {
-                try {
-                    lmfwc_delete_activation($activation_id, $license_id);
+                break;
+            case 'delete':
+                if (wp_verify_nonce($nonce, 'lmfwc_myaccount_delete_license')) {
+                    $this->deleteActivation($this->getPostedId('activation_id'), $this->getPostedId('license_id'));
                 }
-                catch (Exception $e) {
+                break;
+            case 'lmfwc_download_license_pdf':
+                if (Settings::get('lmfwc_download_certificates', Settings::SECTION_WOOCOMMERCE)
+                    && wp_verify_nonce($nonce, 'lmfwc_myaccount_download_certificates')
+                ) {
+                    $this->lmfwcGeneratePDFCertificate($this->getPostedString('license'));
                 }
-            }
-        }
-
-        if ($_POST['action'] === 'lmfwc_download_license_pdf' && Settings::get('lmfwc_download_certificates' , Settings::SECTION_WOOCOMMERCE)) {
-
-            $nonce = wp_verify_nonce($_POST['_wpnonce'],'lmfwc_myaccount_download_certificates');
-
-            if ($nonce) {
-                $this->lmfwcGeneratePDFCertificate($licenseKey);
-            }
+                break;
         }
     }
-}
+
+    /**
+     * Adds an activation to a license of the current user.
+     *
+     * @param string $licenseKey
+     *
+     * @return void
+     */
+    private function activateLicense($licenseKey) {
+        $license = $this->findLicenseByKey($licenseKey);
+
+        if (!$this->isLicenseOwner($license)) {
+            $this->addPermissionDeniedNotice();
+            return;
+        }
+
+        $result = lmfwc_activate_license($licenseKey, array('source' => ActivationProcessor::WEB));
+
+        if (is_wp_error($result)) {
+            wc_add_notice($result->get_error_message(), 'error');
+        }
+    }
+
+    /**
+     * Deactivates an activation of a license of the current user.
+     *
+     * @param string $token
+     *
+     * @return void
+     */
+    private function deactivateActivation($token) {
+        $activation = $this->findOwnedActivation('token', $token);
+
+        if (!$activation) {
+            $this->addPermissionDeniedNotice();
+            return;
+        }
+
+        $result = lmfwc_deactivate_license('', array('token' => $activation->getToken()));
+
+        if (is_wp_error($result)) {
+            wc_add_notice($result->get_error_message(), 'error');
+        }
+    }
+
+    /**
+     * Reactivates a deactivated activation of a license of the current user.
+     *
+     * @param string $token
+     *
+     * @return void
+     */
+    private function reactivateActivation($token) {
+        $activation = $this->findOwnedActivation('token', $token);
+
+        if (!$activation) {
+            $this->addPermissionDeniedNotice();
+            return;
+        }
+
+        $result = lmfwc_reactivate_license($activation->getToken());
+
+        if (is_wp_error($result)) {
+            wc_add_notice($result->get_error_message(), 'error');
+        }
+    }
+
+    /**
+     * Deletes an activation of a license of the current user. Deleting a live activation counts as deactivating it.
+     *
+     * @param int $activationId
+     * @param int $licenseId
+     *
+     * @return void
+     */
+    private function deleteActivation($activationId, $licenseId) {
+        $activation = $this->findOwnedActivation('id', $activationId);
+
+        if (!$activation
+            || ($licenseId && $licenseId !== intval($activation->getLicenseId()))
+            || (!$activation->getDeactivatedAt()
+                && !Settings::get('lmfwc_allow_users_to_deactivate', Settings::SECTION_WOOCOMMERCE))
+        ) {
+            $this->addPermissionDeniedNotice();
+            return;
+        }
+
+        if (!lmfwc_delete_activation($activation->getId(), $activation->getLicenseId())) {
+            wc_add_notice(__('The activation could not be deleted.', 'license-manager-for-woocommerce'), 'error');
+        }
+    }
+
+    /**
+     * Returns a scalar POST field as a sanitized string, or an empty string.
+     *
+     * @param string $key
+     *
+     * @return string
+     */
+    private function getPostedString($key) {
+        if (!isset($_POST[$key]) || !is_scalar($_POST[$key])) {
+            return '';
+        }
+
+        return sanitize_text_field(wp_unslash($_POST[$key]));
+    }
+
+    /**
+     * Returns a scalar POST field as a positive integer, or 0.
+     *
+     * @param string $key
+     *
+     * @return int
+     */
+    private function getPostedId($key) {
+        if (!isset($_POST[$key]) || !is_scalar($_POST[$key])) {
+            return 0;
+        }
+
+        return absint($_POST[$key]);
+    }
+
+    /**
+     * Finds a license by its plain license key.
+     *
+     * @param string $licenseKey
+     *
+     * @return bool|License
+     */
+    private function findLicenseByKey($licenseKey) {
+        if (!is_string($licenseKey) || $licenseKey === '') {
+            return false;
+        }
+
+        return LicenseResourceRepository::instance()->findBy(
+            array(
+                'hash' => apply_filters('lmfwc_hash', $licenseKey)
+            )
+        );
+    }
+
+    /**
+     * Finds an activation whose license belongs to the current user.
+     *
+     * @param string     $column "id" or "token"
+     * @param int|string $value
+     *
+     * @return bool|LicenseActivation
+     */
+    private function findOwnedActivation($column, $value) {
+        if (empty($value)) {
+            return false;
+        }
+
+        /** @var LicenseActivation $activation */
+        $activation = ActivationResourceRepository::instance()->findBy(
+            array(
+                $column => $value
+            )
+        );
+
+        if (!$activation || !$this->isLicenseOwner($activation->getLicense())) {
+            return false;
+        }
+
+        return $activation;
+    }
+
+    /**
+     * Checks that the license is assigned to the user, or was bought by the user.
+     *
+     * @param bool|License $license
+     * @param int|null     $userId Defaults to the current user.
+     *
+     * @return bool
+     */
+    private function isLicenseOwner($license, $userId = null) {
+        if ($userId === null) {
+            $userId = get_current_user_id();
+        }
+
+        if (!$license || !$userId) {
+            return false;
+        }
+
+        if (intval($license->getUserId()) === intval($userId)) {
+            return true;
+        }
+
+        $order = $license->getOrderId() ? wc_get_order($license->getOrderId()) : false;
+
+        return $order && intval($order->get_customer_id()) === intval($userId);
+    }
+
+    /**
+     * Shows the generic "Permission denied." notice.
+     *
+     * @return void
+     */
+    private function addPermissionDeniedNotice() {
+        wc_add_notice(__('Permission denied.', 'license-manager-for-woocommerce'), 'error');
+    }
 
         /**
      * Prints out the licenses activation table
@@ -226,11 +392,11 @@ class MyAccount
 
          $license = LicenseResourceRepository::instance()->findBy(
             array(
-                'id' => $licenseID
+                'id' => absint( $licenseID )
             )
         );
 
-         if ( is_wp_error( $license ) || !$license || $license->getUserId() != $user_id ) {
+         if ( ! $this->isLicenseOwner( $license, $user_id ) ) {
             echo sprintf( '<h3>%s</h3>', esc_html__( 'Not found', 'license-manager-for-woocommerce' ) );
             echo sprintf( '<p>%s</p>', esc_html__( 'The license you are looking for is not found.', 'license-manager-for-woocommerce' ) );
 
@@ -272,32 +438,13 @@ class MyAccount
      */
     public function lmfwcGeneratePDFCertificate( $licenseKey ) {
 
-       $license = LicenseResourceRepository::instance()->findBy(
-        array(
-            'hash' => apply_filters('lmfwc_hash', $licenseKey)
-        )
-    );
-
-       $errors = array();
-       $order  = null;
-
-       if ( is_wp_error( $license ) ) {
-        array_push( $errors, $license->get_error_message() );
-    } else {
-        $order = wc_get_order( $license->getOrderId() );
-        if ( empty( $order ) ) {
-            array_push( $errors, __( 'Permission denied.', 'license-manager-for-woocommerce' ) );
-        }
-    }
+        $license = $this->findLicenseByKey( $licenseKey );
 
         /**
          *  Validate customer
          */
-        if ( ! $order || get_current_user_id() !== $order->get_customer_id() ) {
-            array_push( $errors, __( 'Permission denied.', 'license-manager-for-woocommerce' ) );
-        }
-        if ( ! empty( $errors ) ) {
-            wp_die(esc_html($errors[0]));
+        if ( ! $this->isLicenseOwner( $license ) ) {
+            wp_die( esc_html__( 'Permission denied.', 'license-manager-for-woocommerce' ) );
         }
 
         /**
@@ -321,6 +468,7 @@ class MyAccount
         $pdf->setPaper('A4', 'landscape');
         $pdf->render();
         $pdf->stream(date('Y-m-d') . '_license_certificate.pdf', array('attachment'=>true));
+        exit;
     }
 
 
@@ -348,7 +496,7 @@ class MyAccount
          */
         $data = apply_filters( 'lmfwc_license_certification_prefilter_data', $data, $license );
         if ( ! empty( $data['is_final'] ) ) {
-            return apply_filters( $data, 'lmfwc_license_certification_data', $data, $license );
+            return apply_filters( 'lmfwc_license_certification_data', $data, $license );
         }
 
 
@@ -365,7 +513,7 @@ class MyAccount
          */
         $product  = $license->getProductId() ? wc_get_product( $license->getProductId() ) : null;
         $order    = $license->getOrderId() ? wc_get_order( $license->getOrderId() ) : null;
-        $customer = $order ? $order->get_customer_id() : null;
+        $customer = $order ? $order->get_customer_id() : $license->getUserId();
 
 
         /**
@@ -395,8 +543,8 @@ class MyAccount
                 'value' => $expiry_date,
             )
         );
+        $customer = $customer ? get_user_by( 'id', $customer ) : false;
         if ( $customer ) {
-            $customer          = get_user_by( 'id', $customer );
             $license_details[] = array(
                 'title' => esc_html__( 'Licensee', 'license-manager-for-woocommerce' ),
                 'value' => sprintf(

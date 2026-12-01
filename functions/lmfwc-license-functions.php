@@ -8,6 +8,7 @@
 use LicenseManagerForWooCommerce\Enums\LicenseSource;
 use LicenseManagerForWooCommerce\Enums\LicenseStatus as LicenseStatusEnum;
 use LicenseManagerForWooCommerce\Models\Resources\License as LicenseResourceModel;
+use LicenseManagerForWooCommerce\Models\Resources\LicenseActivation as LicenseActivationResourceModel;
 use LicenseManagerForWooCommerce\Repositories\Resources\License as LicenseResourceRepository;
 use LicenseManagerForWooCommerce\Repositories\Resources\LicenseActivations as ActivationResourceRepository;
 use LicenseManagerForWooCommerce\Repositories\Resources\LicenseMeta as LicenseMetaResourceRepository;
@@ -73,6 +74,14 @@ function lmfwc_add_license($licenseKey, $licenseData = array())
 
     if ($expiresAt !== null) {
         new DateTime($expiresAt);
+    }
+
+    // Sold or delivered licenses with a validity period start counting now.
+    if (empty($expiresAt)
+        && intval($validFor) > 0
+        && in_array(intval($status), array(LicenseStatusEnum::SOLD, LicenseStatusEnum::DELIVERED), true)
+    ) {
+        $expiresAt = gmdate('Y-m-d H:i:s', time() + intval($validFor) * DAY_IN_SECONDS);
     }
 
     $encryptedLicenseKey = apply_filters('lmfwc_encrypt', $licenseKey);
@@ -349,50 +358,241 @@ function lmfwc_delete_license($licenseKey)
         )
     );
 
+    if (!$oldLicense) {
+        return false;
+    }
+
+    $deleted = LicenseResourceRepository::instance()->deleteBy(
+        array(
+            'id' => $oldLicense->getId()
+        )
+    );
+
+    if (!$deleted) {
+        return false;
+    }
+
+    LicenseMetaResourceRepository::instance()->deleteBy(
+        array(
+            'license_id' => $oldLicense->getId()
+        )
+    );
+    ActivationResourceRepository::instance()->deleteBy(
+        array(
+            'license_id' => $oldLicense->getId()
+        )
+    );
+
     // Update the stock
-    if ($oldLicense
-        && $oldLicense->getProductId() !== null
-        && $oldLicense->getStatus() === LicenseStatusEnum::ACTIVE
-    ) {
+    if ($oldLicense->getProductId() !== null && $oldLicense->getStatus() === LicenseStatusEnum::ACTIVE) {
         apply_filters('lmfwc_stock_decrease', $oldLicense->getProductId());
-    }
-
-    /** @var LicenseResourceModel $license */
-    $license = LicenseResourceRepository::instance()->deleteBy(
-        array(
-            'hash' => apply_filters('lmfwc_hash', $licenseKey)
-        )
-    );
-
-    if (!$license) {
-        return false;
-    }
-
-    $deleteResult = LicenseMetaResourceRepository::instance()->deleteBy(
-        array(
-            'license_id' => $license->getId()
-        )
-    );
-
-    if (!$deleteResult) {
-        return false;
     }
 
     return true;
 }
 
 /**
- * Increments the "times_activated" column, if "times_activated_max" allows it.
+ * Checks whether a license may be (re)activated: its status must allow it and it must not be expired.
+ *
+ * @param LicenseResourceModel $license The license to check.
+ *
+ * @return bool|WP_Error
+ */
+function lmfwc_check_license_activatable($license)
+{
+    $statuses = apply_filters(
+        'lmfwc_activatable_license_statuses',
+        array(
+            LicenseStatusEnum::SOLD,
+            LicenseStatusEnum::DELIVERED,
+            LicenseStatusEnum::ACTIVE
+        ),
+        $license
+    );
+
+    if (!in_array(intval($license->getStatus()), array_map('intval', (array)$statuses), true)) {
+        return new WP_Error(
+            'lmfwc_rest_license_inactive',
+            __('The license key is not active and cannot be activated.', 'license-manager-for-woocommerce'),
+            array('status' => 403)
+        );
+    }
+
+    if ($expiresAt = $license->getExpiresAt()) {
+        try {
+            $dateExpiresAt = new DateTime($expiresAt, new DateTimeZone('UTC'));
+            $dateNow       = new DateTime('now', new DateTimeZone('UTC'));
+        } catch (Exception $e) {
+            return new WP_Error('lmfwc_rest_license_expired', $e->getMessage());
+        }
+
+        if ($dateNow > $dateExpiresAt) {
+            return new WP_Error(
+                'lmfwc_rest_license_expired',
+                sprintf(
+                    __('The license Key expired on %s (UTC).', 'license-manager-for-woocommerce'),
+                    $expiresAt
+                ),
+                array('status' => 404)
+            );
+        }
+    }
+
+    return true;
+}
+
+/**
+ * Atomically takes one activation slot of a license, unless "times_activated_max" is reached.
+ *
+ * The counter is raised to at least the number of live activations before it is compared, so a counter that is
+ * too low can never allow more activations than the maximum.
+ *
+ * @param int $licenseId The license ID.
+ *
+ * @return bool
+ */
+function lmfwc_reserve_activation_slot($licenseId)
+{
+    global $wpdb;
+
+    $licensesTable    = LicenseResourceRepository::instance()->getTable();
+    $activationsTable = ActivationResourceRepository::instance()->getTable();
+    $liveActivations  = "(SELECT COUNT(*) FROM {$activationsTable} WHERE license_id = %d AND deactivated_at IS NULL)";
+
+    $updated = $wpdb->query(
+        $wpdb->prepare(
+            "UPDATE {$licensesTable}
+            SET
+                times_activated = GREATEST(COALESCE(times_activated, 0), {$liveActivations}) + 1,
+                updated_at = %s,
+                updated_by = %d
+            WHERE
+                id = %d
+                AND (
+                    times_activated_max IS NULL
+                    OR times_activated_max = 0
+                    OR GREATEST(COALESCE(times_activated, 0), {$liveActivations}) < times_activated_max
+                );",
+            $licenseId,
+            gmdate('Y-m-d H:i:s'),
+            get_current_user_id(),
+            $licenseId,
+            $licenseId
+        )
+    );
+
+    return $updated === 1;
+}
+
+/**
+ * Gives back activation slots of a license, never going below zero.
+ *
+ * @param int $licenseId The license ID.
+ * @param int $count     Number of slots to give back.
+ *
+ * @return bool
+ */
+function lmfwc_release_activation_slots($licenseId, $count = 1)
+{
+    global $wpdb;
+
+    $licensesTable = LicenseResourceRepository::instance()->getTable();
+    $count         = absint($count);
+
+    $updated = $wpdb->query(
+        $wpdb->prepare(
+            "UPDATE {$licensesTable}
+            SET
+                times_activated = CASE WHEN COALESCE(times_activated, 0) > %d THEN times_activated - %d ELSE 0 END,
+                updated_at = %s,
+                updated_by = %d
+            WHERE id = %d;",
+            $count,
+            $count,
+            gmdate('Y-m-d H:i:s'),
+            get_current_user_id(),
+            $licenseId
+        )
+    );
+
+    return $updated !== false;
+}
+
+/**
+ * Marks a live activation as deactivated and gives its slot back to the license.
+ *
+ * @param LicenseActivationResourceModel $activation The activation to deactivate.
+ *
+ * @return bool False when the activation was not live (anymore).
+ */
+function lmfwc_deactivate_activation_record($activation)
+{
+    global $wpdb;
+
+    $activationsTable = ActivationResourceRepository::instance()->getTable();
+    $now              = gmdate('Y-m-d H:i:s');
+
+    $updated = $wpdb->query(
+        $wpdb->prepare(
+            "UPDATE {$activationsTable} SET deactivated_at = %s, updated_at = %s WHERE id = %d AND deactivated_at IS NULL;",
+            $now,
+            $now,
+            $activation->getId()
+        )
+    );
+
+    if ($updated !== 1) {
+        return false;
+    }
+
+    lmfwc_release_activation_slots($activation->getLicenseId());
+
+    return true;
+}
+
+/**
+ * Builds the license array returned by the activation functions.
+ *
+ * @param LicenseResourceModel                                    $license     The license.
+ * @param LicenseActivationResourceModel|LicenseActivationResourceModel[] $activations Activation(s) to include.
+ *
+ * @return array
+ */
+function lmfwc_activation_response($license, $activations)
+{
+    $activationData = array();
+
+    foreach (is_array($activations) ? $activations : array($activations) as $activation) {
+        $data = $activation->toArray();
+
+        if (isset($data['meta_data'])) {
+            $data['meta_data'] = maybe_unserialize($data['meta_data']);
+        }
+
+        $activationData[] = $data;
+    }
+
+    $licenseData = $license->toArray();
+    $licenseData['activationData'] = is_array($activations) ? $activationData : $activationData[0];
+    // Remove the hash and decrypt the license key
+    unset($licenseData['hash']);
+    $licenseData['licenseKey'] = $license->getDecryptedLicenseKey();
+
+    return $licenseData;
+}
+
+/**
+ * Activates a license: adds an activation and increments the "times_activated" column, if "times_activated_max"
+ * allows it. With a "token" argument, the deactivated activation of this license is reactivated instead.
  *
  * @param string $licenseKey The license key to be activated.
+ * @param array  $args       Optional "token", "label", "source" and "meta_data" (array).
  *
- * @return bool|LicenseResourceModel
- * @throws Exception
+ * @return array|WP_Error
  */
 function lmfwc_activate_license($licenseKey, $args)
 {
-
-   try {
+    try {
         /** @var LicenseResourceModel $license */
         $license = LicenseResourceRepository::instance()->findBy(
             array(
@@ -411,103 +611,169 @@ function lmfwc_activate_license($licenseKey, $args)
         return new WP_Error(
             'lmfwc_rest_data_error',
             sprintf(
-                'License Key: %s could not be found.',
+                __('License Key: %s could not be found.', 'license-manager-for-woocommerce'),
                 $licenseKey
             ),
             array('status' => 404)
         );
     }
 
-    if ($expiresAt = $license->getExpiresAt()) {
-        try {
-            $dateExpiresAt = new DateTime($expiresAt);
-            $dateNow = new DateTime('now', new DateTimeZone('UTC'));
-        } catch (Exception $e) {
-            return new WP_Error('lmfwc_rest_license_expired', $e->getMessage());
-        }
+    $activatable = lmfwc_check_license_activatable($license);
 
-        if ($dateNow > $dateExpiresAt) {
-            return new WP_Error(
-                'lmfwc_rest_license_expired',
-                sprintf('The license Key expired on %s (UTC).', $license->getExpiresAt()),
-                array('status' => 404)
-            );
-        }
+    if (is_wp_error($activatable)) {
+        return $activatable;
     }
 
-    $timesActivated    = null;
-    $timesActivatedMax = null;
-
-    if ($license->getTimesActivated() !== null) {
-        $timesActivated = absint($license->getTimesActivated());
+    if (isset($args['token']) && !empty($args['token'])) {
+        return lmfwc_reactivate_license($args['token'], $license->getId());
     }
 
-    if ($license->getTimesActivatedMax() !== null) {
-        $timesActivatedMax = absint($license->getTimesActivatedMax());
+    $newToken = lmfwc_generateToken($licenseKey);
+
+    if (is_null($newToken)) {
+        return new WP_Error(
+            'data_error',
+            sprintf(
+                __('Unable to generate activation token hash for license: %s', 'license-manager-for-woocommerce'),
+                $licenseKey
+            ),
+            array('status' => 404)
+        );
     }
 
-    if ($timesActivatedMax && ($timesActivated >= $timesActivatedMax)) {
+    if (!lmfwc_reserve_activation_slot($license->getId())) {
         return new WP_Error(
             'lmfwc_rest_data_error',
             sprintf(
-                'License Key: %s reached maximum activation count.',
+                __('License Key: %s reached maximum activation count.', 'license-manager-for-woocommerce'),
                 $licenseKey
             ),
             array('status' => 404)
         );
     }
 
-    if ( isset($args['token']) && !empty($args['token']) ) {
-        $licenseData = lmfwc_reactivate_license($args['token']);
-        if ( is_wp_error($licenseData) ) {
-            return $licenseData;
-        }
-        return $licenseData;
+    $activationParams = array(
+        'license_id' => $license->getId(),
+        'token'      => $newToken,
+        'source'     => isset($args['source']) ? $args['source'] : ActivationProcessor::API,
+        'ip_address' => lmfwc_clientIp(),
+        'user_agent' => lmfwc_userAgent()
+    );
+
+    if (isset($args['label']) && !empty($args['label'])) {
+        $activationParams['label'] = $args['label'];
     }
+
+    // The repository serializes the array on storage.
+    if (isset($args['meta_data']) && is_array($args['meta_data'])) {
+        $activationParams['meta_data'] = $args['meta_data'];
+    } elseif (isset($args['meta']) && is_array($args['meta'])) {
+        $activationParams['meta_data'] = $args['meta'];
+    }
+
     try {
-        if (!$timesActivated) {
-            $timesActivatedNew = 1;
-        }
+        /** @var LicenseActivationResourceModel $licenseActivation */
+        $licenseActivation = ActivationResourceRepository::instance()->insert($activationParams);
+    } catch (Exception $e) {
+        $licenseActivation = false;
+    }
 
-        else {
-            $timesActivatedNew = intval($timesActivated) + 1;
-        }
-        
-        $newToken = lmfwc_generateToken( $licenseKey );
-        if ( is_null( $newToken ) ) {
-            return new WP_Error( 'data_error', sprintf( 'Unable to generate activation token hash for license: %s', $licenseKey ), array( 'status' => 404 ) );
-        }
+    if (!$licenseActivation) {
+        lmfwc_release_activation_slots($license->getId());
 
-        /* @var LicenseActivation $licenseActivation */
-        $activationParams = array(
-            'license_id' => $license->getId(),
-            'token'      => $newToken,
-            'source'     => isset($args['source']) ? $args['source'] : ActivationProcessor::API,
-            'ip_address' => lmfwc_clientIp(),
-            'user_agent' => lmfwc_userAgent()
+        return new WP_Error(
+            'server_error',
+            __('Unable to activate key', 'license-manager-for-woocommerce'),
+            array('status' => 500)
+        );
+    }
+
+    /** @var LicenseResourceModel $updatedLicense */
+    $updatedLicense = LicenseResourceRepository::instance()->find($license->getId());
+    $licenseData    = lmfwc_activation_response($updatedLicense, $licenseActivation);
+
+    return apply_filters('lmfwc_activate_license_data', $licenseData);
+}
+
+/**
+ * Deactivates a single activation (by its "token" argument) or all activations of a license, and decrements the
+ * "times_activated" column accordingly.
+ *
+ * @param string $licenseKey The license key to be deactivated.
+ * @param array  $args       Optional "token" of the activation to deactivate.
+ *
+ * @return array|WP_Error
+ */
+function lmfwc_deactivate_license($licenseKey, $args)
+{
+    if (isset($args['token']) && !empty($args['token'])) {
+        $token      = is_string($args['token']) ? $args['token'] : '';
+        $activation = false;
+        $notFound   = new WP_Error(
+            'lmfwc_rest_data_error',
+            sprintf(
+                __('Activation Token: %s could not be found or is deactivated.', 'license-manager-for-woocommerce'),
+                $token
+            ),
+            array('status' => 404)
         );
 
-                // Set label
-        if (isset($args['label']) && ! empty( $args['label'] ) ) {
-            $activationParams['label'] = $args['label'];
+        $query = array(
+            'token'          => $token,
+            'deactivated_at' => null
+        );
+
+        try {
+            // A given license key must own the token.
+            if (!empty($licenseKey)) {
+                /** @var LicenseResourceModel $license */
+                $license = LicenseResourceRepository::instance()->findBy(
+                    array(
+                        'hash' => apply_filters('lmfwc_hash', $licenseKey)
+                    )
+                );
+
+                $query['license_id'] = $license ? $license->getId() : 0;
+            }
+
+            if ($token !== '') {
+                /** @var LicenseActivationResourceModel $activation */
+                $activation = ActivationResourceRepository::instance()->findBy($query);
+            }
+        } catch (Exception $e) {
+            return new WP_Error(
+                'lmfwc_rest_data_error',
+                $e->getMessage(),
+                array('status' => 404)
+            );
         }
 
-                // Set metadata
-        if (isset($args['meta_data']) && is_array( $args['meta_data'] ) ) {
-            $activationParams['meta_data'] = $args['meta_data'];
+        $license = $activation ? $activation->getLicense() : false;
+
+        if (!$license || !lmfwc_deactivate_activation_record($activation)) {
+            return $notFound;
         }
 
-                // Store.
-        $licenseActivation = ActivationResourceRepository::instance()->insert( $activationParams );
-
-        if ( ! $licenseActivation ) {
-            return new WP_Error( 'server_error', __( 'Unable to activate key', 'license-manager-for-woocommerce' ), array( 'status' => 500 ) );
-        }
         /** @var LicenseResourceModel $updatedLicense */
-        $updatedLicense = LicenseResourceRepository::instance()->update(
-            $license->getId(),
+        $updatedLicense    = LicenseResourceRepository::instance()->find($license->getId());
+        $updatedActivation = ActivationResourceRepository::instance()->find($activation->getId());
+
+        return lmfwc_activation_response($updatedLicense, $updatedActivation);
+    }
+
+    if (empty($licenseKey)) {
+        return new WP_Error(
+            'lmfwc_rest_data_error',
+            __('License key is invalid.', 'license-manager-for-woocommerce'),
+            array('status' => 404)
+        );
+    }
+
+    try {
+        /** @var LicenseResourceModel $license */
+        $license = LicenseResourceRepository::instance()->findBy(
             array(
-                'times_activated' => $timesActivatedNew
+                'hash' => apply_filters('lmfwc_hash', $licenseKey)
             )
         );
     } catch (Exception $e) {
@@ -518,342 +784,203 @@ function lmfwc_activate_license($licenseKey, $args)
         );
     }
 
-    $licenseData = $updatedLicense->toArray();
-    $licenseData['activationData'] = $licenseActivation->toArray();
-            // Remove the hash and decrypt the license key
-    unset($licenseData['hash']);
-    $licenseData['licenseKey'] = $updatedLicense->getDecryptedLicenseKey();
-    $licenseData = apply_filters( 'lmfwc_activate_license_data', $licenseData );
-
-    return $licenseData;
+    if (!$license) {
+        return new WP_Error(
+            'lmfwc_rest_data_error',
+            sprintf(
+                __('License Key: %s could not be found or is deactivated.', 'license-manager-for-woocommerce'),
+                $licenseKey
+            ),
+            array('status' => 404)
+        );
     }
 
-    /**
-     * Decrements the "times_activated" column, if possible.
-     *
-     * @param string $licenseKey The license key to be deactivated.
-     *
-     * @return bool|LicenseResourceModel
-     * @throws Exception
-     */
-     function lmfwc_deactivate_license($licenseKey, $args)
-    {
-        if ( isset($args['token']) && !empty($args['token']) ) :
-            try {
-                /** @var LicenseResourceModel $license */
-                $activation = ActivationResourceRepository::instance()->findBy(
-                    array(
-                        'token' => $args['token'],
-                        'deactivated_at' => null
-                    )
-                );
+    global $wpdb;
 
-            
-            } catch (Exception $e) {
-                return new WP_Error(
-                    'lmfwc_rest_data_error',
-                    $e->getMessage(),
-                    array('status' => 404)
-                );
-            }
+    $activationsTable = ActivationResourceRepository::instance()->getTable();
+    $now              = gmdate('Y-m-d H:i:s');
 
-            if ( ! $activation ) {
-                return new WP_Error(
-                    'lmfwc_rest_data_error',
-                    sprintf(
-                        'Activation Token: %s could not be found or is deactivated.',
-                        $args['token']
-                    ),
-                    array('status' => 404)
-                );
-            }
+    $deactivated = $wpdb->query(
+        $wpdb->prepare(
+            "UPDATE {$activationsTable} SET deactivated_at = %s, updated_at = %s WHERE license_id = %d AND deactivated_at IS NULL;",
+            $now,
+            $now,
+            $license->getId()
+        )
+    );
 
-            $license = $activation->getLicense();
-            $timesActivated = null;
-
-            if ($license->getTimesActivated() !== null) {
-                $timesActivated = absint($license->getTimesActivated());
-            }
-
-            if (!$timesActivated || $timesActivated == 0) {
-                return new WP_Error(
-                    'lmfwc_rest_data_error',
-                    sprintf(
-                        'License Key: %s has not been activated yet.',
-                        $licenseKey
-                    ),
-                    array('status' => 404)
-                );
-            }
-
-            try {
-                $timesActivatedNew = intval($timesActivated) - 1;
-
-                /** @var LicenseResourceModel $updatedLicense */
-                $updatedActivation = ActivationResourceRepository::instance()->update(
-                    $activation->getId(),
-                    array(
-                        'deactivated_at' =>  gmdate( 'Y-m-d H:i:s' )
-                    )
-                );
-                $updatedLicense = LicenseResourceRepository::instance()->update(
-                    $license->getId(),
-                    array(
-                        'times_activated' => $timesActivatedNew
-                    )
-                );
-            } catch (Exception $e) {
-                return new WP_Error(
-                    'lmfwc_rest_data_error',
-                    $e->getMessage(),
-                    array('status' => 404)
-                );
-            }
-
-            $licenseData = $updatedLicense->toArray();
-            $licenseData['activationData'] = $updatedActivation->toArray();
-            // Remove the hash and decrypt the license key
-            unset($licenseData['hash']);
-            $licenseData['licenseKey'] = $updatedLicense->getDecryptedLicenseKey();
-        elseif ( isset($licenseKey) && !empty($licenseKey) ) :
-            try {
-                /** @var LicenseResourceModel $license */
-                $license = LicenseResourceRepository::instance()->findBy(
-                    array(
-                        'hash' => apply_filters('lmfwc_hash', $licenseKey)
-                    )
-                );
-
-            
-            } catch (Exception $e) {
-                return new WP_Error(
-                    'lmfwc_rest_data_error',
-                    $e->getMessage(),
-                    array('status' => 404)
-                );
-            }
-
-            if ( ! $license ) {
-                return new WP_Error(
-                    'lmfwc_rest_data_error',
-                    sprintf(
-                        'License Key: %s could not be found or is deactivated.',
-                        $licenseKey
-                    ),
-                    array('status' => 404)
-                );
-            }
-
-            $timesActivated = null;
-
-            if ($license->getTimesActivated() !== null) {
-                $timesActivated = absint($license->getTimesActivated());
-            }
-
-            if (!$timesActivated || $timesActivated == 0) {
-                return new WP_Error(
-                    'lmfwc_rest_data_error',
-                    sprintf(
-                        'License Key: %s has not been activated yet.',
-                        $licenseKey
-                    ),
-                    array('status' => 404)
-                );
-            }
-
-            // Deactivate the license key
-            try {
-                $timesActivatedNew = 0;
-                $activations = ActivationResourceRepository::instance()->findAllBy(
-                    array(
-                        'license_id' => $license->getId()
-                    )
-                );
-                   
-                foreach ( $activations as $activation ) {
-
-                    /** @var LicenseResourceModel $updatedLicense */
-                    $updatedActivation = ActivationResourceRepository::instance()->update(
-                        $activation->getId(),
-                        array(
-                            'deactivated_at' =>  gmdate( 'Y-m-d H:i:s' )
-                        )
-                    );
-                    
-                    $updatedActivations[] = $updatedActivation->toArray();
-                }
-                $updatedLicense = LicenseResourceRepository::instance()->update(
-                    $license->getId(),
-                    array(
-                        'times_activated' => $timesActivatedNew
-                    )
-                );
-            } catch (Exception $e) {
-                return new WP_Error(
-                    'lmfwc_rest_data_error',
-                    $e->getMessage(),
-                    array('status' => 404)
-                );
-            }
-
-            $licenseData = $updatedLicense->toArray();
-            $licenseData['activationData'] = $updatedActivations;
-            // Remove the hash and decrypt the license key
-            unset($licenseData['hash']);
-            $licenseData['licenseKey'] = $updatedLicense->getDecryptedLicenseKey();
-        endif;
-        return $licenseData;
+    if ($deactivated === false) {
+        return new WP_Error(
+            'lmfwc_rest_data_error',
+            $wpdb->last_error,
+            array('status' => 404)
+        );
     }
 
-
-    function lmfwc_delete_activation($activation_id, $license_id)
-    {
-
-        $deleteActivation = ActivationResourceRepository::instance()->deleteBy(
-            array(
-                'id' => $activation_id
-            )
+    if (!$deactivated && !$license->getTimesActivated()) {
+        return new WP_Error(
+            'lmfwc_rest_data_error',
+            sprintf(
+                __('License Key: %s has not been activated yet.', 'license-manager-for-woocommerce'),
+                $licenseKey
+            ),
+            array('status' => 404)
         );
-
-        $count = ActivationResourceRepository::instance()->countBy( 
-            array(
-                'license_id' => $license_id,
-                'deactivated_at' => null
-            )
-        );
-        $updatedLicense = LicenseResourceRepository::instance()->update(
-            $license_id,
-            array(
-                'times_activated' => $count
-            )
-        );
-        return $updatedLicense;
     }
 
- /**
-     * Decrements the "times_activated" column, if possible.
-     *
-     * @param string $licenseKey The license key to be deactivated.
-     *
-     * @return bool|LicenseResourceModel
-     * @throws Exception
-     */
- function lmfwc_reactivate_license($activation_token)
- {
+    // Without live activations the whole counter is given back.
+    lmfwc_release_activation_slots(
+        $license->getId(),
+        $deactivated ? $deactivated : $license->getTimesActivated()
+    );
 
-    try {
-            /** @var LicenseResourceModel $license */
-            $activation = ActivationResourceRepository::instance()->findBy(
-                array(
-                    'token' => $activation_token
-                )
-            );
+    /** @var LicenseResourceModel $updatedLicense */
+    $updatedLicense = LicenseResourceRepository::instance()->find($license->getId());
+    $activations    = ActivationResourceRepository::instance()->findAllBy(
+        array(
+            'license_id' => $license->getId()
+        )
+    );
 
-        
-        } catch (Exception $e) {
-            return new WP_Error(
-                'lmfwc_rest_data_error',
-                $e->getMessage(),
-                array('status' => 404)
-            );
-        }
-        $license = $activation->getLicense();
-
-         if ($expiresAt = $license->getExpiresAt()) {
-        try {
-            $dateExpiresAt = new DateTime($expiresAt);
-            $dateNow = new DateTime('now', new DateTimeZone('UTC'));
-        } catch (Exception $e) {
-            return new WP_Error('lmfwc_rest_license_expired', $e->getMessage());
-        }
-
-            if ($dateNow > $dateExpiresAt) {
-                
-                return new WP_Error(
-                    'lmfwc_rest_license_expired',
-                    sprintf('The license Key expired on %s (UTC).', $license->getExpiresAt()),
-                    array('status' => 404)
-                );
-            }
-         }
-
-
-
-        if ( ! $activation ) {
-            return new WP_Error(
-                'lmfwc_rest_data_error',
-                sprintf(
-                    'Activation Token: %s could not be found.',
-                    $activation_token
-                ),
-                array('status' => 404)
-            );
-        }
-     
-        if ( ! $activation->getDeactivatedAt() ) {
-            
-            return new WP_Error(
-                'lmfwc_rest_data_error',
-                sprintf(
-                    'Activation Token: %s is already activated.',
-                    $activation_token
-                ),
-                array('status' => 404)
-            );
-        }
-
-       
-        $license = $activation->getLicense();
-        $timesActivated = null;
-
-        // if ($license->getTimesActivated() !== null) {
-        //     $timesActivated = absint($license->getTimesActivated());
-        // }
-
-        // if (!$timesActivated || $timesActivated == 0) {
-        //     return new WP_Error(
-        //         'lmfwc_rest_data_error',
-        //         sprintf(
-        //             'License Key: %s has not been activated yet.',
-        //             $licenseKey
-        //         ),
-        //         array('status' => 404)
-        //     );
-        // }
-
-        // Deactivate the license key
-        try {
-            $timesActivatedNew = intval($timesActivated) + 1;
-
-            /** @var LicenseResourceModel $updatedLicense */
-            $updatedActivation = ActivationResourceRepository::instance()->update(
-                $activation->getId(),
-                array(
-                    'deactivated_at' =>  null
-                )
-            );
-            $updatedLicense = LicenseResourceRepository::instance()->update(
-                $license->getId(),
-                array(
-                    'times_activated' => $timesActivatedNew
-                )
-            );
-        } catch (Exception $e) {
-            return new WP_Error(
-                'lmfwc_rest_data_error',
-                $e->getMessage(),
-                array('status' => 404)
-            );
-        }
-
-        $licenseData = $updatedLicense->toArray();
-        $licenseData['activationData'] = $updatedActivation->toArray();
-        // Remove the hash and decrypt the license key
-        unset($licenseData['hash']);
-        $licenseData['licenseKey'] = $updatedLicense->getDecryptedLicenseKey();
-        return $licenseData;
+    return lmfwc_activation_response($updatedLicense, $activations);
 }
 
+/**
+ * Deletes an activation of a license and gives its slot back if it was live.
+ *
+ * @param int $activation_id The activation ID.
+ * @param int $license_id    The ID of the license owning the activation.
+ *
+ * @return bool|LicenseResourceModel
+ */
+function lmfwc_delete_activation($activation_id, $license_id)
+{
+    if (!is_scalar($activation_id) || !is_scalar($license_id) || !absint($activation_id) || !absint($license_id)) {
+        return false;
+    }
+
+    /** @var LicenseActivationResourceModel $activation */
+    $activation = ActivationResourceRepository::instance()->findBy(
+        array(
+            'id'         => absint($activation_id),
+            'license_id' => absint($license_id)
+        )
+    );
+
+    if (!$activation) {
+        return false;
+    }
+
+    lmfwc_deactivate_activation_record($activation);
+
+    if (!ActivationResourceRepository::instance()->delete($activation->getId())) {
+        return false;
+    }
+
+    return LicenseResourceRepository::instance()->find($activation->getLicenseId());
+}
+
+/**
+ * Reactivates a deactivated activation and increments the "times_activated" column, if the license status,
+ * expiry and "times_activated_max" allow it.
+ *
+ * @param string   $activation_token The token of the activation to be reactivated.
+ * @param int|null $license_id       When given, the activation must belong to this license.
+ *
+ * @return array|WP_Error
+ */
+function lmfwc_reactivate_license($activation_token, $license_id = null)
+{
+    $activation = false;
+    $token      = is_string($activation_token) ? $activation_token : '';
+    $query      = array(
+        'token' => $token
+    );
+
+    if ($license_id !== null) {
+        $query['license_id'] = absint($license_id);
+    }
+
+    try {
+        if ($token !== '') {
+            /** @var LicenseActivationResourceModel $activation */
+            $activation = ActivationResourceRepository::instance()->findBy($query);
+        }
+    } catch (Exception $e) {
+        return new WP_Error(
+            'lmfwc_rest_data_error',
+            $e->getMessage(),
+            array('status' => 404)
+        );
+    }
+
+    $license = $activation ? $activation->getLicense() : false;
+
+    if (!$license) {
+        return new WP_Error(
+            'lmfwc_rest_data_error',
+            sprintf(
+                __('Activation Token: %s could not be found.', 'license-manager-for-woocommerce'),
+                $token
+            ),
+            array('status' => 404)
+        );
+    }
+
+    $activatable = lmfwc_check_license_activatable($license);
+
+    if (is_wp_error($activatable)) {
+        return $activatable;
+    }
+
+    $alreadyActive = new WP_Error(
+        'lmfwc_rest_data_error',
+        sprintf(
+            __('Activation Token: %s is already activated.', 'license-manager-for-woocommerce'),
+            $token
+        ),
+        array('status' => 404)
+    );
+
+    if (!$activation->getDeactivatedAt()) {
+        return $alreadyActive;
+    }
+
+    if (!lmfwc_reserve_activation_slot($license->getId())) {
+        return new WP_Error(
+            'lmfwc_rest_data_error',
+            sprintf(
+                __('License Key: %s reached maximum activation count.', 'license-manager-for-woocommerce'),
+                $license->getDecryptedLicenseKey()
+            ),
+            array('status' => 404)
+        );
+    }
+
+    global $wpdb;
+
+    $activationsTable = ActivationResourceRepository::instance()->getTable();
+
+    $reactivated = $wpdb->query(
+        $wpdb->prepare(
+            "UPDATE {$activationsTable} SET deactivated_at = NULL, updated_at = %s WHERE id = %d AND deactivated_at IS NOT NULL;",
+            gmdate('Y-m-d H:i:s'),
+            $activation->getId()
+        )
+    );
+
+    if ($reactivated !== 1) {
+        lmfwc_release_activation_slots($license->getId());
+
+        return $alreadyActive;
+    }
+
+    /** @var LicenseResourceModel $updatedLicense */
+    $updatedLicense    = LicenseResourceRepository::instance()->find($license->getId());
+    $updatedActivation = ActivationResourceRepository::instance()->find($activation->getId());
+
+    return lmfwc_activation_response($updatedLicense, $updatedActivation);
+}
 
     /**
      * Generates activation token
@@ -881,25 +1008,20 @@ function lmfwc_activate_license($licenseKey, $args)
         return $token;
     }
 
+    /**
+     * Returns the client IP address (REMOTE_ADDR). Proxy headers can be spoofed by the client, so sites behind a
+     * trusted reverse proxy resolve the real address with the "lmfwc_client_ip" filter.
+     *
+     * @return string|null
+     */
     function lmfwc_clientIp() {
-
         $addr = null;
-        if ( getenv( 'HTTP_CLIENT_IP' ) ) {
-            $addr = getenv( 'HTTP_CLIENT_IP' );
-        } else if ( getenv( 'HTTP_X_FORWARDED_FOR' ) ) {
-            $addr = getenv( 'HTTP_X_FORWARDED_FOR' );
-        } else if ( getenv( 'HTTP_X_FORWARDED' ) ) {
-            $addr = getenv( 'HTTP_X_FORWARDED' );
-        } else if ( getenv( 'HTTP_FORWARDED_FOR' ) ) {
-            $addr = getenv( 'HTTP_FORWARDED_FOR' );
-        } else if ( getenv( 'HTTP_FORWARDED' ) ) {
-            $addr = getenv( 'HTTP_FORWARDED' );
-        } else if ( getenv( 'REMOTE_ADDR' ) ) {
-            $addr = getenv( 'REMOTE_ADDR' );
+
+        if ( isset( $_SERVER['REMOTE_ADDR'] ) && filter_var( wp_unslash( $_SERVER['REMOTE_ADDR'] ), FILTER_VALIDATE_IP ) ) {
+            $addr = wp_unslash( $_SERVER['REMOTE_ADDR'] );
         }
 
-        return $addr;
-
+        return apply_filters( 'lmfwc_client_ip', $addr );
     }
 
     /**

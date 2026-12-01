@@ -83,7 +83,7 @@ $activationsLimit = $license->getTimesActivatedMax() ? $license->getTimesActivat
             <?php
             if ( $license->getExpiresAt() ) {
                 printf( '<b>%s</b>', esc_html( wp_date( lmfwc_expiration_format(), strtotime( $license->getExpiresAt() ) ) ) );
-            } elseif ( $license->getValidFor() ) {
+            } elseif ( $order && $license->getValidFor() ) {
                 $validDate = date( 'Y-m-d', strtotime( $order->get_date_paid() . ' + ' . $license->getValidFor() . ' days' ) );
                 printf( '<b>%s</b>', esc_html( wp_date( lmfwc_expiration_format(), strtotime( $validDate ) ) ) );
             } else {
@@ -113,8 +113,10 @@ $activationsLimit = $license->getTimesActivatedMax() ? $license->getTimesActivat
 
 </table>
 
+<?php if ( $order ): ?>
 <p>
     <a href="<?php echo esc_url( $order->get_view_order_url() ); ?>" class="woocommerce-button button lmfwc-button"><?php esc_html_e( 'View Order', 'license-manager-for-woocommerce' ); ?></a>
 </p>
+<?php endif; ?>
 
 <?php do_action( 'lmfwc_myaccount_licenses_single_page_end', $license, $order, $product, $date_format, $license_key ); ?>

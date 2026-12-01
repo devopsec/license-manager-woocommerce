@@ -34,7 +34,7 @@ class Templates
                 array(
                     'order'         => $order,
                     'sent_to_admin' => false,
-                    'plain_text'    => false,
+                    'plain_text'    => true,
                     'email'         => $email,
                     'args'          => apply_filters('lmfwc_template_args_emails_email_order_details', array())
                 ),
@@ -80,7 +80,7 @@ class Templates
                     'date_format'   => get_option('date_format'),
                     'order'         => $order,
                     'sent_to_admin' => false,
-                    'plain_text'    => false,
+                    'plain_text'    => true,
                     'email'         => $email,
                     'args'          => apply_filters('lmfwc_template_args_emails_order_license_keys', array())
                 ),
