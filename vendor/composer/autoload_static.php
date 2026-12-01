@@ -317,6 +317,7 @@ class ComposerStaticInit21d87e4f11b525c281922b632b62beec
         'LicenseManagerForWooCommerce\\Settings\\General' => __DIR__ . '/../..' . '/includes/Settings/General.php',
         'LicenseManagerForWooCommerce\\Settings\\Tools' => __DIR__ . '/../..' . '/includes/Settings/Tools.php',
         'LicenseManagerForWooCommerce\\Settings\\WooSettings' => __DIR__ . '/../..' . '/includes/Settings/WooSettings.php',
+        'LicenseManagerForWooCommerce\\Updater' => __DIR__ . '/../..' . '/includes/Updater.php',
         'LicenseManagerForWooCommerce\\Setup' => __DIR__ . '/../..' . '/includes/Setup.php',
         'Masterminds\\HTML5' => __DIR__ . '/..' . '/masterminds/html5/src/HTML5.php',
         'Masterminds\\HTML5\\Elements' => __DIR__ . '/..' . '/masterminds/html5/src/HTML5/Elements.php',

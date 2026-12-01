@@ -44,6 +44,8 @@ final class Main extends Singleton
     {
         $this->_defineConstants();
         $this->_initHooks();
+
+        new Updater();
         
         add_action('init', array($this, 'init'));
 
@@ -270,7 +272,7 @@ final class Main extends Singleton
      */
     public function pluginRowMeta($links, $file)
     {
-        if (strpos($file, 'license-manager-for-woocommerce.php') !== false ) {
+        if ($file === LMFWC_PLUGIN_BASENAME) {
             $newLinks = array(
                 'github' => sprintf(
                     '<a href="%s" target="_blank" rel="noopener">%s</a>',

@@ -89,6 +89,53 @@ class Setup
     }
 
     /**
+     * Moves the references WordPress keeps to the plugin from a former main file to the current one.
+     *
+     * @param string $oldBasename
+     * @param string $newBasename
+     */
+    public static function migratePluginBasename($oldBasename, $newBasename)
+    {
+        if (!$oldBasename || !$newBasename || $oldBasename === $newBasename) {
+            return;
+        }
+
+        $active = get_option('active_plugins', array());
+
+        if (is_array($active) && in_array($oldBasename, $active, true)) {
+            $active   = array_diff($active, array($oldBasename, $newBasename));
+            $active[] = $newBasename;
+            sort($active);
+            update_option('active_plugins', array_values($active));
+        }
+
+        if (is_multisite()) {
+            $network = get_site_option('active_sitewide_plugins', array());
+
+            if (is_array($network) && isset($network[$oldBasename])) {
+                $network[$newBasename] = $network[$oldBasename];
+                unset($network[$oldBasename]);
+                update_site_option('active_sitewide_plugins', $network);
+            }
+        }
+
+        $autoUpdates = get_site_option('auto_update_plugins', array());
+
+        if (is_array($autoUpdates) && in_array($oldBasename, $autoUpdates, true)) {
+            $autoUpdates   = array_diff($autoUpdates, array($oldBasename, $newBasename));
+            $autoUpdates[] = $newBasename;
+            update_site_option('auto_update_plugins', array_values($autoUpdates));
+        }
+
+        $uninstallable = get_option('uninstall_plugins', array());
+
+        if (is_array($uninstallable) && isset($uninstallable[$oldBasename])) {
+            unset($uninstallable[$oldBasename]);
+            update_option('uninstall_plugins', $uninstallable);
+        }
+    }
+
+    /**
      * Uninstall script.
      */
     public static function uninstall()

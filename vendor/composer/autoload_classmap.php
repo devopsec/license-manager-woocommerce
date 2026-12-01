@@ -185,6 +185,7 @@ return array(
     'LicenseManagerForWooCommerce\\Settings\\General' => $baseDir . '/includes/Settings/General.php',
     'LicenseManagerForWooCommerce\\Settings\\Tools' => $baseDir . '/includes/Settings/Tools.php',
     'LicenseManagerForWooCommerce\\Settings\\WooSettings' => $baseDir . '/includes/Settings/WooSettings.php',
+    'LicenseManagerForWooCommerce\\Updater' => $baseDir . '/includes/Updater.php',
     'LicenseManagerForWooCommerce\\Setup' => $baseDir . '/includes/Setup.php',
     'Masterminds\\HTML5' => $vendorDir . '/masterminds/html5/src/HTML5.php',
     'Masterminds\\HTML5\\Elements' => $vendorDir . '/masterminds/html5/src/HTML5/Elements.php',
