@@ -18,6 +18,11 @@ class License extends AbstractResourceRepository implements ResourceRepositoryIn
     const TABLE = 'lmfwc_licenses';
 
     /**
+     * @var string
+     */
+    protected $tableMeta;
+
+    /**
      * Country constructor.
      */
     public function __construct()
@@ -41,5 +46,41 @@ class License extends AbstractResourceRepository implements ResourceRepositoryIn
             'times_activated'     => ColumnTypeEnum::INT,
             'times_activated_max' => ColumnTypeEnum::INT,
         );
+    }
+
+    /**
+     * Loads the tags of the given licenses with a single query.
+     *
+     * @param LicenseResourceModel[] $licenses
+     *
+     * @return void
+     */
+    public function loadTags($licenses)
+    {
+        $tags = array();
+
+        foreach ($licenses as $license) {
+            $tags[$license->getId()] = array();
+        }
+
+        if (!$tags) {
+            return;
+        }
+
+        $metaRows = LicenseMetaResourceRepository::instance()->findAllBy(
+            array(
+                'license_id' => array_keys($tags),
+                'meta_key'   => 'license_tag'
+            ),
+            'meta_id'
+        );
+
+        foreach ($metaRows as $metaRow) {
+            $tags[$metaRow->getLicenseId()][] = $metaRow->getMetaValue();
+        }
+
+        foreach ($licenses as $license) {
+            $license->setTags($tags[$license->getId()]);
+        }
     }
 }

@@ -11,6 +11,7 @@ use LicenseManagerForWooCommerce\Enums\LicenseStatus;
 use LicenseManagerForWooCommerce\Models\Resources\License as LicenseResourceModel;
 use LicenseManagerForWooCommerce\Repositories\Resources\License as LicenseResourceRepository;
 use LicenseManagerForWooCommerce\Repositories\Resources\LicenseActivations as ActivationsResourceRepository;
+use LicenseManagerForWooCommerce\Repositories\Resources\LicenseMeta as LicenseMetaResourceRepository;
 use LicenseManagerForWooCommerce\Enums\ActivationProcessor;
 
 use WP_Error;
@@ -60,7 +61,20 @@ class Licenses extends LMFWC_REST_Controller
                 array(
                     'methods'             => WP_REST_Server::READABLE,
                     'callback'            => array($this, 'getLicenses'),
-                    'permission_callback' => array($this, 'permissionCallback')
+                    'permission_callback' => array($this, 'permissionCallback'),
+                    'args'                => array(
+                        'page'     => array(
+                            'description' => 'Page number, enables pagination',
+                            'type'        => 'integer',
+                            'minimum'     => 1
+                        ),
+                        'per_page' => array(
+                            'description' => 'Licenses per page (default 10), enables pagination',
+                            'type'        => 'integer',
+                            'minimum'     => 1,
+                            'maximum'     => 100
+                        )
+                    )
                 )
             )
         );
@@ -159,6 +173,10 @@ class Licenses extends LMFWC_REST_Controller
                             'description' => 'License Key',
                             'type'        => 'string',
                         ),
+                        'token' => array(
+                            'description' => 'Activation Token',
+                            'type'        => 'string'
+                        )
                     ),
                 )
             )
@@ -205,6 +223,10 @@ class Licenses extends LMFWC_REST_Controller
                             'description' => 'License Key',
                             'type'        => 'string',
                         ),
+                        'token' => array(
+                            'description' => 'Activation Token',
+                            'type'        => 'string'
+                        )
                     ),
                 )
             )
@@ -212,11 +234,13 @@ class Licenses extends LMFWC_REST_Controller
     }
 
     /**
-     * Callback for the GET licenses route. Retrieves all license keys from the database.
+     * Callback for the GET licenses route. Retrieves all license keys from the database, or one page of them.
+     *
+     * @param WP_REST_Request $request
      *
      * @return WP_REST_Response|WP_Error
      */
-    public function getLicenses()
+    public function getLicenses(WP_REST_Request $request)
     {
         if (!$this->isRouteEnabled($this->settings, '010')) {
             return $this->routeDisabledError();
@@ -232,9 +256,19 @@ class Licenses extends LMFWC_REST_Controller
             );
         }
 
+        $page    = $request->get_param('page');
+        $perPage = $request->get_param('per_page');
+        $paged   = $page !== null || $perPage !== null;
+        $page    = $page !== null ? absint($page) : 1;
+        $perPage = $perPage !== null ? absint($perPage) : 10;
+
         try {
             /** @var LicenseResourceModel[] $licenses */
-            $licenses = LicenseResourceRepository::instance()->findAll();
+            if ($paged) {
+                $licenses = LicenseResourceRepository::instance()->findAll($perPage, ($page - 1) * $perPage);
+            } else {
+                $licenses = LicenseResourceRepository::instance()->findAll();
+            }
         } catch (Exception $e) {
             return new WP_Error(
                 'lmfwc_rest_data_error',
@@ -251,27 +285,26 @@ class Licenses extends LMFWC_REST_Controller
             );
         }
 
-        $response = array();
+        $response       = array();
+        $activationData = array();
+        $licenseIds     = array();
+
+        foreach ($licenses as $license) {
+            $licenseIds[] = $license->getId();
+            $activationData[$license->getId()] = array();
+        }
+
+        // Load the tags and activations of all listed licenses at once.
+        LicenseResourceRepository::instance()->loadTags($licenses);
+
+        foreach (ActivationsResourceRepository::instance()->findAllBy(array('license_id' => $licenseIds), 'id') as $activation) {
+            $activationData[$activation->getLicenseId()][] = $activation->toArray();
+        }
 
         /** @var LicenseResourceModel $license */
         foreach ($licenses as $license) {
             $licenseData = $license->toArray();
-
-              $activations = ActivationsResourceRepository::instance()->findAllBy(
-            array(
-                'license_id' => $license->getId()
-                )
-            );
-
-        $activationData = array();
-
-        foreach ($activations as $activation_data) {
-            $activationData[] = $activation_data->toArray();
-        }
-
-        $licenseData = $license->toArray();
-        $licenseData['activationData'] = $activationData;
-
+            $licenseData['activationData'] = $activationData[$license->getId()];
 
             // Remove the hash, decrypt the license key, and add it to the response
             unset($licenseData['hash']);
@@ -279,7 +312,15 @@ class Licenses extends LMFWC_REST_Controller
             $response[] = $licenseData;
         }
 
-        return $this->response(true, $response, 200, 'v2/licenses');
+        $result = $this->response(true, $response, 200, 'v2/licenses');
+
+        if ($paged) {
+            $total = LicenseResourceRepository::instance()->count();
+            $result->header('X-WP-Total', $total);
+            $result->header('X-WP-TotalPages', (int)ceil($total / $perPage));
+        }
+
+        return $result;
     }
 
     /**
@@ -393,8 +434,8 @@ class Licenses extends LMFWC_REST_Controller
         $validFor          = $validFor                           ? $validFor                                 : null;
         $expiresAt         = isset($body['expires_at'])          ? sanitize_text_field($body['expires_at'])  : null;
         $timesActivatedMax = isset($body['times_activated_max']) ? absint($body['times_activated_max'])      : null;
-        $statusEnum        = isset($body['status'])              ? sanitize_text_field($body['status'])      : null;
-        $status            = null;
+        $statusEnum        = isset($body['status'])              ? strtolower(sanitize_text_field($body['status'])) : null;
+        $status            = LicenseStatus::INACTIVE;
         
         if ($productId !== null) {
             $product = wc_get_product($productId);
@@ -443,7 +484,7 @@ class Licenses extends LMFWC_REST_Controller
             );
         }
 
-        else {
+        elseif ($statusEnum) {
             $status = LicenseStatus::$values[$statusEnum];
         }
 
@@ -671,22 +712,18 @@ class Licenses extends LMFWC_REST_Controller
         $urlParams = $request->get_url_params();
 
         $licenseKey = isset( $urlParams['license_key'] ) ? sanitize_text_field( $urlParams['license_key'] ) : '';
-        $oldLicense = LicenseResourceRepository::instance()->findBy(
+        $oldLicenses = $licenseKey ? LicenseResourceRepository::instance()->findAllBy(
             array(
                 'hash' => apply_filters('lmfwc_hash', $licenseKey )
             )
-        );
+        ) : array();
+        $licenseIds  = array();
 
-        // Update the stock
-        if ( $oldLicense && $oldLicense->getProductId() !== null && $oldLicense->getStatus() === LicenseStatus::ACTIVE ) {
-            apply_filters('lmfwc_stock_decrease', $oldLicense->getProductId());
+        foreach ($oldLicenses as $oldLicense) {
+            $licenseIds[] = $oldLicense->getId();
         }
 
-        $license = LicenseResourceRepository::instance()->deleteBy(
-            array(
-                'hash' => apply_filters('lmfwc_hash', $licenseKey ),
-            )
-        );
+        $license = $licenseIds ? LicenseResourceRepository::instance()->delete($licenseIds) : false;
 
         if (!$license) {
             return new WP_Error(
@@ -695,6 +732,18 @@ class Licenses extends LMFWC_REST_Controller
                 array('status' => 404)
             );
         }
+
+        // Update the stock
+        foreach ($oldLicenses as $oldLicense) {
+            if ( $oldLicense->getProductId() !== null && $oldLicense->getStatus() === LicenseStatus::ACTIVE ) {
+                apply_filters('lmfwc_stock_decrease', $oldLicense->getProductId());
+            }
+        }
+
+        // Remove the meta and activations of the deleted licenses
+        LicenseMetaResourceRepository::instance()->deleteBy(array('license_id' => $licenseIds));
+        ActivationsResourceRepository::instance()->deleteBy(array('license_id' => $licenseIds));
+
         return $this->response( true, [], 200, 'v2/licenses/{license_key}' );
 
     }
@@ -727,9 +776,9 @@ class Licenses extends LMFWC_REST_Controller
         $activationToken = $request->get_param('token');
         $activationMeta  = is_array( $request->get_param('meta') ) ? $request->get_param('meta') : array();
         $args = array(
-            'label' => $activationLabel,
-            'meta'  => $activationMeta,
-            'token' => $activationToken
+            'label'     => $activationLabel,
+            'meta_data' => $activationMeta,
+            'token'     => $activationToken
         );
         if (!$licenseKey) {
             return new WP_Error(
@@ -740,6 +789,10 @@ class Licenses extends LMFWC_REST_Controller
         }
 
         $licenseData = lmfwc_activate_license($licenseKey, $args );
+
+        if (is_wp_error($licenseData)) {
+            return $licenseData;
+        }
 
         return $this->response(true, $licenseData, 200, 'v2/licenses/activate/{license_key}');
     }
@@ -786,7 +839,11 @@ class Licenses extends LMFWC_REST_Controller
 
         
         $licenseData = lmfwc_deactivate_license( $licenseKey, $args );
-        
+
+        if (is_wp_error($licenseData)) {
+            return $licenseData;
+        }
+
         return $this->response(true, $licenseData, 200, 'v2/licenses/deactivate/{license_key}');
     }
 
@@ -843,20 +900,27 @@ class Licenses extends LMFWC_REST_Controller
                 )
             );
 
-            if ( $activationToken ) {
-                $activation = ActivationsResourceRepository::instance()->findBy(
-                    array(
-                        'token' => $activationToken,
-                        'deactivated_at' => null
-                    )
-                );
-            } else {
-                $activation = ActivationsResourceRepository::instance()->findAllBy(
-                    array(
-                        'license_id' => $license->getId()
-                    )
+            if (!$license) {
+                return new WP_Error(
+                    'lmfwc_rest_data_error',
+                    sprintf(
+                        'License Key: %s could not be found.',
+                        $licenseKey
+                    ),
+                    array('status' => 404)
                 );
             }
+
+            $activationQuery = array(
+                'license_id' => $license->getId()
+            );
+
+            if ( $activationToken ) {
+                $activationQuery['token']          = (string)$activationToken;
+                $activationQuery['deactivated_at'] = null;
+            }
+
+            $activations = ActivationsResourceRepository::instance()->findAllBy($activationQuery);
         } catch (Exception $e) {
             return new WP_Error(
                 'lmfwc_rest_data_error',
@@ -865,24 +929,19 @@ class Licenses extends LMFWC_REST_Controller
             );
         }
 
-        if (!$license) {
-            return new WP_Error(
-                'lmfwc_rest_data_error',
-                sprintf(
-                    'License Key: %s could not be found.',
-                    $licenseKey
-                ),
-                array('status' => 404)
-            );
-        }
-            foreach( $activation as $act){
+        $activation_data = array();
+
+        foreach ($activations as $act) {
             $activation_data[] = $act->toArray();
         }
+
         $result = array(
             'timesActivated'       => intval($license->getTimesActivated()),
             'timesActivatedMax'    => intval($license->getTimesActivatedMax()),
             'remainingActivations' => intval($license->getTimesActivatedMax()) - intval($license->getTimesActivated()),
-            'activationData'      => $activation_data
+            'activationData'       => $activation_data,
+            'expiresAt'            => $license->getExpiresAt(),
+            'isExpired'            => is_wp_error($this->hasLicenseExpired($license))
         );
 
         return $this->response(true, $result, 200, 'v2/licenses/validate/{license_key}');

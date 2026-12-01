@@ -280,6 +280,9 @@ class Generators extends LMFWC_REST_Controller
         $prefix            = isset($body['prefix'])              ? sanitize_text_field($body['prefix'])    : null;
         $suffix            = isset($body['suffix'])              ? sanitize_text_field($body['suffix'])    : null;
         $expiresIn         = isset($body['expires_in'])          ? absint($body['expires_in'])             : null;
+        $licenseTags       = isset($body['license_tags']) && is_array($body['license_tags'])
+            ? array_map('sanitize_text_field', $body['license_tags'])
+            : array();
 
         if (!$name) {
             return new WP_Error(
@@ -325,7 +328,8 @@ class Generators extends LMFWC_REST_Controller
                     'separator'           => $separator,
                     'prefix'              => $prefix,
                     'suffix'              => $suffix,
-                    'expires_in'          => $expiresIn
+                    'expires_in'          => $expiresIn,
+                    'license_tags'        => $licenseTags
                 )
             );
         } catch (Exception $e) {
@@ -471,7 +475,15 @@ class Generators extends LMFWC_REST_Controller
             return $this->routeDisabledError();
         }
 
-     
+        if (!$this->permissionCheck('generator', 'delete')) {
+            return new WP_Error(
+                'lmfwc_rest_cannot_delete',
+                __('Sorry, you are not allowed to delete resources.', 'license-manager-for-woocommerce'),
+                array(
+                    'status' => $this->authorizationRequiredCode()
+                )
+            );
+        }
 
       $urlParams = $request->get_url_params();
         $generator_id = isset( $urlParams['generator_id'] ) ? sanitize_text_field( $urlParams['generator_id'] ) : '';

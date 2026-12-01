@@ -54,9 +54,13 @@ abstract class ResourceRepository extends Singleton implements RepositoryInterfa
                 case ColumnTypeEnum::VARCHAR:
                 case ColumnTypeEnum::LONGTEXT:
                 case ColumnTypeEnum::DATETIME:
-                case ColumnTypeEnum::SERIALIZED:
                     if ($data[$column] !== null) {
                         $data[$column] = ($value);
+                    }
+                    break;
+                case ColumnTypeEnum::SERIALIZED:
+                    if ($data[$column] !== null) {
+                        $data[$column] = maybe_serialize($value);
                     }
                     break;
                 case ColumnTypeEnum::INT:
@@ -161,8 +165,14 @@ abstract class ResourceRepository extends Singleton implements RepositoryInterfa
 
         global $wpdb;
 
+        $conditions = $this->parseQueryConditions($query);
+
+        if ($conditions === false) {
+            return false;
+        }
+
         $sqlQuery = "SELECT * FROM {$this->table} WHERE 1=1 ";
-        $sqlQuery .= $this->parseQueryConditions($query);
+        $sqlQuery .= $conditions;
         $sqlQuery .= ';';
 
         $result = $wpdb->get_row($sqlQuery);
@@ -175,23 +185,32 @@ abstract class ResourceRepository extends Singleton implements RepositoryInterfa
     }
 
     /**
-     * Retrieves all table rows as an array.
+     * Retrieves all table rows as an array, optionally limited to one page.
+     *
+     * @param null|int $limit
+     * @param int      $offset
      *
      * @return bool|ResourceModel[]
      */
-    public function findAll()
+    public function findAll($limit = null, $offset = 0)
     {
         global $wpdb;
 
         $returnValue = array();
-        $result = $wpdb->get_results("SELECT {$this->primaryKey} FROM {$this->table};");
+        $sqlQuery    = "SELECT * FROM {$this->table} ORDER BY {$this->primaryKey}";
+
+        if ($limit !== null) {
+            $sqlQuery .= $wpdb->prepare(' LIMIT %d OFFSET %d', absint($limit), absint($offset));
+        }
+
+        $result = $wpdb->get_results($sqlQuery . ';');
 
         if (!$result) {
             return false;
         }
 
         foreach ($result as $row) {
-            $returnValue[] = $this->find($row->id);
+            $returnValue[] = new $this->model($row);
         }
 
         return $returnValue;
@@ -214,16 +233,22 @@ abstract class ResourceRepository extends Singleton implements RepositoryInterfa
 
         global $wpdb;
 
-        $result   = array();
-        $sqlQuery = "SELECT * FROM {$this->table} WHERE 1=1 ";
-        $sqlQuery .= $this->parseQueryConditions($query);
+        $result     = array();
+        $conditions = $this->parseQueryConditions($query);
 
-        if ($orderBy && is_string($orderBy)) {
-            $sqlQuery .= "ORDER BY {$orderBy} ";
+        if ($conditions === false) {
+            return $result;
         }
 
-        if ($sort && is_string($sort)) {
-            $sqlQuery .= "{$sort} ";
+        $sqlQuery = "SELECT * FROM {$this->table} WHERE 1=1 ";
+        $sqlQuery .= $conditions;
+
+        if ($orderBy && is_string($orderBy) && in_array($orderBy, $this->getColumns(), true)) {
+            $sqlQuery .= "ORDER BY `{$orderBy}` ";
+
+            if ($sort && is_string($sort) && in_array(strtoupper($sort), array('ASC', 'DESC'), true)) {
+                $sqlQuery .= strtoupper($sort) . ' ';
+            }
         }
 
         $sqlQuery .= ';';
@@ -265,7 +290,8 @@ abstract class ResourceRepository extends Singleton implements RepositoryInterfa
             array( 'id' => $id )
         );
 
-        if ( ! $updated ) {
+        // Zero changed rows is not a failure, the row may already hold these values.
+        if ( false === $updated ) {
             return false;
         }
 
@@ -292,30 +318,51 @@ abstract class ResourceRepository extends Singleton implements RepositoryInterfa
 
         global $wpdb;
 
-        $sqlQuery = "UPDATE {$this->table} SET ";
+        $columns    = $this->getColumns();
+        $conditions = $this->parseQueryConditions($query);
+        $set        = array();
 
-        $sqlQuery .= $wpdb->prepare(' updated_at = %s,', gmdate('Y-m-d H:i:s'));
-        $sqlQuery .= $wpdb->prepare(' updated_by = %d,', get_current_user_id());
+        if ($conditions === false) {
+            return false;
+        }
+
+        if ($this->useUpdatedAt) {
+            $set[] = $wpdb->prepare('`updated_at` = %s', gmdate('Y-m-d H:i:s'));
+        }
+
+        if ($this->useUpdatedBy) {
+            $set[] = $wpdb->prepare('`updated_by` = %d', get_current_user_id());
+        }
 
         foreach ($data as $columnName => $value) {
-            if (is_numeric($value)) {
-                $sqlQuery .= " {$columnName} = {$value},";
+            if (!in_array($columnName, $columns, true)) {
+                return false;
+            }
+
+            if (is_int($value)) {
+                $set[] = $wpdb->prepare("`{$columnName}` = %d", $value);
+            }
+
+            elseif (is_float($value)) {
+                $set[] = $wpdb->prepare("`{$columnName}` = %f", $value);
             }
 
             elseif (is_string($value)) {
-                $sqlQuery .= " {$columnName} = '{$value}',";
+                $set[] = $wpdb->prepare("`{$columnName}` = %s", $value);
             }
 
             elseif ($value === null) {
-                $sqlQuery .= " {$columnName} = NULL,";
+                $set[] = "`{$columnName}` = NULL";
             }
         }
 
-        $sqlQuery = rtrim($sqlQuery, ',');
+        if (!$set) {
+            return false;
+        }
 
+        $sqlQuery = "UPDATE {$this->table} SET " . implode(', ', $set);
         $sqlQuery .= ' WHERE 1=1 ';
-        $sqlQuery .= $this->parseQueryConditions($query);
-
+        $sqlQuery .= $conditions;
         $sqlQuery .= ';';
 
         return $wpdb->query($sqlQuery);
@@ -360,8 +407,14 @@ abstract class ResourceRepository extends Singleton implements RepositoryInterfa
 
         global $wpdb;
 
+        $conditions = $this->parseQueryConditions($query);
+
+        if ($conditions === false) {
+            return false;
+        }
+
         $sqlQuery = "DELETE FROM {$this->table} WHERE 1=1 ";
-        $sqlQuery .= $this->parseQueryConditions($query);
+        $sqlQuery .= $conditions;
         $sqlQuery .= ';';
       
         return $wpdb->query($sqlQuery);
@@ -396,8 +449,14 @@ abstract class ResourceRepository extends Singleton implements RepositoryInterfa
 
         global $wpdb;
 
+        $conditions = $this->parseQueryConditions($query);
+
+        if ($conditions === false) {
+            return 0;
+        }
+
         $sqlQuery = "SELECT COUNT(*) FROM {$this->table} WHERE 1=1 ";
-        $sqlQuery .= $this->parseQueryConditions($query);
+        $sqlQuery .= $conditions;
         $sqlQuery .= ';';
 
         $count = $wpdb->get_var($sqlQuery);
@@ -433,32 +492,67 @@ abstract class ResourceRepository extends Singleton implements RepositoryInterfa
     }
 
     /**
+     * Returns the columns of the table that may be used in queries.
+     *
+     * @return array
+     */
+    protected function getColumns()
+    {
+        $columns = array_merge(
+            array($this->primaryKey, 'created_at', 'updated_at'),
+            array_keys($this->mapping)
+        );
+
+        if ($this->useCreatedBy) {
+            $columns[] = 'created_by';
+        }
+
+        if ($this->useUpdatedBy) {
+            $columns[] = 'updated_by';
+        }
+
+        return array_unique($columns);
+    }
+
+    /**
+     * Builds the prepared WHERE conditions, or returns false for unknown columns.
+     *
      * @param array $query
      *
-     * @return string
+     * @return string|bool
      */
     private function parseQueryConditions($query)
     {
-        $result = '';
+        global $wpdb;
+
+        $columns = $this->getColumns();
+        $result  = '';
 
         foreach ($query as $columnName => $value) {
+            if (!in_array($columnName, $columns, true)) {
+                return false;
+            }
 
             if (is_array($value)) {
+                if (count($value) === 0) {
+                    $result .= 'AND 1=0 ';
+                    continue;
+                }
+
                 $valuesIn = implode(', ', array_map('absint', $value));
-                $result .= "AND {$columnName} IN ({$valuesIn}) ";
+                $result .= "AND `{$columnName}` IN ({$valuesIn}) ";
             }
 
             elseif (is_string($value)) {
-                $result .= "AND {$columnName} = '{$value}' ";
+                $result .= $wpdb->prepare("AND `{$columnName}` = %s ", $value);
             }
 
             elseif (is_numeric($value)) {
-                $value = absint($value);
-                $result .= "AND {$columnName} = {$value} ";
+                $result .= $wpdb->prepare("AND `{$columnName}` = %d ", absint($value));
             }
 
             elseif ($value === null) {
-                $result .= "AND {$columnName} IS NULL ";
+                $result .= "AND `{$columnName}` IS NULL ";
             }
         }
       

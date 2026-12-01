@@ -127,6 +127,26 @@ class RestController extends WP_REST_Controller
             return $error;
         }
 
+        $object   = false !== stripos($this->rest_base, 'generators') ? 'generator' : 'license';
+        $contexts = array(
+            'POST'   => 'create',
+            'PUT'    => 'edit',
+            'PATCH'  => 'edit',
+            'DELETE' => 'delete'
+        );
+        $method   = strtoupper($request->get_method());
+        $context  = array_key_exists($method, $contexts) ? $contexts[$method] : 'read';
+
+        if (!$this->permissionCheck($object, $context)) {
+            return new WP_Error(
+                'lmfwc_rest_forbidden',
+                __('Sorry, you are not allowed to access this resource.', 'license-manager-for-woocommerce'),
+                array(
+                    'status' => $this->authorizationRequiredCode()
+                )
+            );
+        }
+
         return true;
     }
 

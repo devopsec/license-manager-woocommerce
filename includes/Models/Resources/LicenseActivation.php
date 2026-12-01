@@ -48,7 +48,7 @@ class LicenseActivation extends AbstractResourceModel implements ModelInterface 
 		$this->source         = (int) $activation->source;
 		$this->ip_address     = $activation->ip_address;
 		$this->user_agent     = $activation->user_agent;
-		$this->meta_data      = $activation->meta_data ;
+		$this->meta_data      = is_serialized( $activation->meta_data ) ? @unserialize( trim( $activation->meta_data ), array( 'allowed_classes' => false ) ) : $activation->meta_data;
 		$this->created_at     = $activation->created_at;
 		$this->updated_at     = $activation->updated_at;
 		$this->deactivated_at = $activation->deactivated_at;

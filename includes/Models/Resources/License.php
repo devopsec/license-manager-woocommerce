@@ -122,7 +122,19 @@ class License extends AbstractResourceModel implements ModelInterface
         $this->createdAt         = $license->created_at;
         $this->createdBy         = $license->created_by === null ? null : intval($license->created_by);
         $this->updatedAt         = $license->updated_at;
-        $this->tags              = $license->tags === null ? $this->queryTags() : $license->tags;
+        $this->tags              = isset($license->tags) ? $license->tags : null;
+    }
+
+    /**
+     * Returns the class properties as an array, including the tags.
+     *
+     * @return array
+     */
+    public function toArray()
+    {
+        $this->getTags();
+
+        return parent::toArray();
     }
 
     /**
@@ -412,6 +424,10 @@ class License extends AbstractResourceModel implements ModelInterface
      */
     public function getTags()
     {
+        if ($this->tags === null) {
+            $this->tags = $this->queryTags();
+        }
+
         return $this->tags;
     }
 

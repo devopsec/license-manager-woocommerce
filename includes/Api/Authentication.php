@@ -46,6 +46,16 @@ class Authentication
      */
     protected function isRequestToRestApi()
     {
+        // Plain permalinks pass the route as the "rest_route" query variable.
+        foreach (array($_GET, $_POST) as $params) {
+            if (!empty($params['rest_route'])
+                && is_string($params['rest_route'])
+                && 0 === stripos(ltrim(wp_unslash($params['rest_route']), '/'), 'lmfwc/')
+            ) {
+                return true;
+            }
+        }
+
         if (empty($_SERVER['REQUEST_URI'])) {
             return false;
         }
@@ -53,7 +63,7 @@ class Authentication
         $restPrefix = trailingslashit(rest_get_url_prefix());
 
         // Check if our endpoint.
-        $lmfwc = (false !== strpos($_SERVER['REQUEST_URI'], $restPrefix . 'lmfwc/'));
+        $lmfwc = (false !== stripos(urldecode($_SERVER['REQUEST_URI']), $restPrefix . 'lmfwc/'));
 
         return $lmfwc;
     }
@@ -328,8 +338,17 @@ class Authentication
     public function checkUserPermissions($result, $server, $request)
     {
         if ($this->user) {
+            $method = $request->get_method();
+
+            // Activating and deactivating are GET routes that change data, so they need write access.
+            if (in_array($method, array('GET', 'HEAD'), true)
+                && preg_match('#^/lmfwc/v\d+/licenses/(activate|deactivate)/#i', $request->get_route())
+            ) {
+                $method = 'POST';
+            }
+
             // Check API Key permissions.
-            $allowed = $this->checkPermissions($request->get_method());
+            $allowed = $this->checkPermissions($method);
 
             if (is_wp_error($allowed)) {
                 return $allowed;
