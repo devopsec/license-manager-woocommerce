@@ -272,7 +272,6 @@ class ComposerStaticInit21d87e4f11b525c281922b632b62beec
         'LicenseManagerForWooCommerce\\Api\\V2\\Generators' => __DIR__ . '/../..' . '/includes/Api/V2/Generators.php',
         'LicenseManagerForWooCommerce\\Api\\V2\\Licenses' => __DIR__ . '/../..' . '/includes/Api/V2/Licenses.php',
         'LicenseManagerForWooCommerce\\Controllers\\ApiKey' => __DIR__ . '/../..' . '/includes/Controllers/ApiKey.php',
-        'LicenseManagerForWooCommerce\\Controllers\\Dropdowns' => __DIR__ . '/../..' . '/includes/Controllers/Dropdowns.php',
         'LicenseManagerForWooCommerce\\Controllers\\Generator' => __DIR__ . '/../..' . '/includes/Controllers/Generator.php',
         'LicenseManagerForWooCommerce\\Controllers\\License' => __DIR__ . '/../..' . '/includes/Controllers/License.php',
         'LicenseManagerForWooCommerce\\Crypto' => __DIR__ . '/../..' . '/includes/Crypto.php',

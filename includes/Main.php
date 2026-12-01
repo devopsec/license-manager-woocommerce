@@ -17,7 +17,6 @@ use LicenseManagerForWooCommerce\Integrations\WooCommerce\Controller;
 use LicenseManagerForWooCommerce\Controllers\ApiKey as ApiKeyController;
 use LicenseManagerForWooCommerce\Controllers\Generator as GeneratorController;
 use LicenseManagerForWooCommerce\Controllers\License as LicenseController;
-use LicenseManagerForWooCommerce\Controllers\Dropdowns as DropdownsController;
 
 
 use LicenseManagerForWooCommerce\Enums\LicenseStatus;
@@ -310,7 +309,6 @@ final class Main extends Singleton
         new Repositories\PostMeta();
         new LicenseController();
         new GeneratorController();
-        new DropdownsController();
         new ApiKeyController();
         new Api\Setup();
 

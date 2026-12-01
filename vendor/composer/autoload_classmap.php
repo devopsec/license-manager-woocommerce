@@ -140,7 +140,6 @@ return array(
     'LicenseManagerForWooCommerce\\Api\\V2\\Generators' => $baseDir . '/includes/Api/V2/Generators.php',
     'LicenseManagerForWooCommerce\\Api\\V2\\Licenses' => $baseDir . '/includes/Api/V2/Licenses.php',
     'LicenseManagerForWooCommerce\\Controllers\\ApiKey' => $baseDir . '/includes/Controllers/ApiKey.php',
-    'LicenseManagerForWooCommerce\\Controllers\\Dropdowns' => $baseDir . '/includes/Controllers/Dropdowns.php',
     'LicenseManagerForWooCommerce\\Controllers\\Generator' => $baseDir . '/includes/Controllers/Generator.php',
     'LicenseManagerForWooCommerce\\Controllers\\License' => $baseDir . '/includes/Controllers/License.php',
     'LicenseManagerForWooCommerce\\Crypto' => $baseDir . '/includes/Crypto.php',

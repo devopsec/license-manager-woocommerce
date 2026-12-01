@@ -41,7 +41,7 @@ class Controller extends AbstractIntegrationController implements IntegrationCon
 		add_filter('lmfwc_get_all_customer_license_keys', array($this, 'getAllCustomerLicenseKeys'), 10, 1);
 		add_filter('lmfwc_get_license_activations', array($this, 'getLicenseActivations'), 10, 1);
 		add_filter('lmfwc_insert_generated_license_keys', array($this, 'insertGeneratedLicenseKeys'), 10, 5);
-		add_filter('lmfwc_insert_imported_license_keys', array($this, 'insertImportedLicenseKeys'), 10, 7);
+		add_filter('lmfwc_insert_imported_license_keys', array($this, 'insertImportedLicenseKeys'), 10, 8);
 		add_action('lmfwc_sell_imported_license_keys', array($this, 'sellImportedLicenseKeys'), 10, 3);
 		add_action('wp_ajax_lmfwc_dropdown_search', array($this, 'dropdownDataSearch'), 10);
 	}
@@ -78,8 +78,8 @@ class Controller extends AbstractIntegrationController implements IntegrationCon
 			/** @var WC_Product_Simple|WC_Product_Variation $product */
 			$product = $item_data->get_product();
 
-			// Check if the product has been activated for selling.
-			if (!$product->get_meta('lmfwc_licensed_product', true)) {
+			// Check if the product still exists and has been activated for selling.
+			if (!$product instanceof WC_Product || !$product->get_meta('lmfwc_licensed_product', true)) {
 				continue;
 			}
 
@@ -126,21 +126,55 @@ class Controller extends AbstractIntegrationController implements IntegrationCon
 	}
 
 	/**
-	 * Retrieves all license keys for a user.
+	 * Retrieves all license keys assigned to a user or bought by them, grouped by product.
 	 *
 	 * @param int $userId
 	 *
-	 * @return stdClass|WC_Order[]
+	 * @return array
 	 */
 	public function getAllCustomerLicenseKeys($userId) {
 		$result = array();
+		$userId = absint($userId);
 
-		/** @var LicenseResourceModel[] $licenses */
-		$licenses = LicenseResourceRepository::instance()->findAllBy(
+		if (!$userId) {
+			return $result;
+		}
+
+		$licenses = array();
+		$assigned = LicenseResourceRepository::instance()->findAllBy(
 				array(
 						'user_id' => $userId
 				)
 		);
+
+		/** @var LicenseResourceModel $license */
+		foreach ($assigned ?: array() as $license) {
+			$licenses[$license->getId()] = $license;
+		}
+
+		// Licenses bought by the customer, which are not assigned to them (e.g. keys added to an order by hand).
+		$orderIds = wc_get_orders(
+				array(
+						'customer_id' => $userId,
+						'type'        => 'shop_order',
+						'limit'       => -1,
+						'return'      => 'ids'
+				)
+		);
+
+		foreach (array_chunk($orderIds, 500) as $orderIdChunk) {
+			$bought = LicenseResourceRepository::instance()->findAllBy(
+					array(
+							'order_id' => $orderIdChunk
+					)
+			);
+
+			foreach ($bought ?: array() as $license) {
+				$licenses[$license->getId()] = $license;
+			}
+		}
+
+		ksort($licenses);
 
 		/** @var LicenseResourceModel $license */
 		foreach ($licenses as $license) {
@@ -151,7 +185,10 @@ class Controller extends AbstractIntegrationController implements IntegrationCon
 			}
 			else {
 				$product = wc_get_product($product_id);
-				$name = $product->get_formatted_name();
+				$name = $product
+						? $product->get_formatted_name()
+						/* translators: %d: product ID */
+						: sprintf(__('Product #%d', 'license-manager-for-woocommerce'), $product_id);
 			}
 
 			$result[$product_id]['name'] = $name;
@@ -322,14 +359,27 @@ class Controller extends AbstractIntegrationController implements IntegrationCon
 		}
 
 		foreach ($licenseKeys as $licenseKey) {
-			array_push($cleanLicenseKeys, sanitize_text_field($licenseKey));
+			array_push($cleanLicenseKeys, trim(sanitize_text_field($licenseKey)));
 		}
 
 		$result['added'] = 0;
 		$result['failed'] = 0;
+		$expiresAt = null;
+
+		// A key imported as sold starts its validity period right away.
+		if ($cleanValidFor && in_array($cleanStatus, array(LicenseStatus::SOLD, LicenseStatus::DELIVERED))) {
+			$gmtDate = new DateTime('now', new DateTimeZone('GMT'));
+			$expiresAt = $gmtDate->add(new DateInterval('P' . $cleanValidFor . 'D'))->format('Y-m-d H:i:s');
+		}
 
 		// Add the keys to the database table.
 		foreach ($cleanLicenseKeys as $licenseKey) {
+			// Empty and already existing keys are not imported.
+			if ($licenseKey === '' || apply_filters('lmfwc_duplicate', $licenseKey)) {
+				$result['failed']++;
+				continue;
+			}
+
 			$license = LicenseResourceRepository::instance()->insert(
 					array(
 							'order_id' => $cleanOrderId,
@@ -337,6 +387,7 @@ class Controller extends AbstractIntegrationController implements IntegrationCon
 							'user_id' => $cleanUserId,
 							'license_key' => apply_filters('lmfwc_encrypt', $licenseKey),
 							'hash' => apply_filters('lmfwc_hash', $licenseKey),
+							'expires_at' => $expiresAt,
 							'valid_for' => $cleanValidFor,
 							'source' => LicenseSource::IMPORT,
 							'status' => $cleanStatus,
@@ -376,15 +427,16 @@ class Controller extends AbstractIntegrationController implements IntegrationCon
 	 * @param int $amount Amount to be marked as sold
 	 *
 	 * @throws Exception
-	 * @throws Exception
 	 */
 	public function sellImportedLicenseKeys($licenses, $orderId, $amount) {
-		$cleanLicenseKeys = $licenses;
-		$cleanOrderId = $orderId ? absint($orderId) : null;
-		$cleanAmount = $amount ? absint($amount) : null;
-		$userId = null;
+		global $wpdb;
 
-		if (!is_array($licenses) || count($licenses) <= 0) {
+		$cleanOrderId = $orderId ? absint($orderId) : null;
+		$cleanAmount = $amount ? absint($amount) : 0;
+		$userId = null;
+		$soldAmount = 0;
+
+		if (!is_array($licenses)) {
 			throw new Exception('License Keys are invalid.');
 		}
 
@@ -392,36 +444,47 @@ class Controller extends AbstractIntegrationController implements IntegrationCon
 			throw new Exception('Order ID is invalid.');
 		}
 
-		if (!$cleanOrderId) {
-			throw new Exception('Amount is invalid.');
-		}
-
 		/** @var WC_Order $order */
 		if ($order = wc_get_order($cleanOrderId)) {
 			$userId = $order->get_user_id();
 		}
 
-		for ($i = 0; $i < $cleanAmount; $i++) {
-			/** @var LicenseResourceModel $license */
-			$license = $cleanLicenseKeys[$i];
+		$table = LicenseResourceRepository::instance()->getTable();
+		$gmt = new DateTimeZone('GMT');
+
+		/** @var LicenseResourceModel $license */
+		foreach ($licenses as $license) {
+			if ($soldAmount >= $cleanAmount) {
+				break;
+			}
+
 			$validFor = intval($license->getValidFor());
 			$expiresAt = $license->getExpiresAt();
 
 			if ($validFor) {
-				$date = new DateTime();
+				$date = new DateTime('now', $gmt);
 				$dateInterval = new DateInterval('P' . $validFor . 'D');
 				$expiresAt = $date->add($dateInterval)->format('Y-m-d H:i:s');
 			}
 
-			LicenseResourceRepository::instance()->update(
-					$license->getId(),
-					array(
-							'order_id' => $cleanOrderId,
-							'user_id' => $userId,
-							'expires_at' => $expiresAt,
-							'status' => LicenseStatus::SOLD
-					)
+			$set = $wpdb->prepare(
+					'order_id = %d, status = %d, updated_at = %s, updated_by = %d',
+					$cleanOrderId,
+					LicenseStatus::SOLD,
+					gmdate('Y-m-d H:i:s'),
+					get_current_user_id()
 			);
+			$set .= $userId === null ? ', user_id = NULL' : $wpdb->prepare(', user_id = %d', $userId);
+			$set .= $expiresAt === null ? ', expires_at = NULL' : $wpdb->prepare(', expires_at = %s', $expiresAt);
+
+			// The status condition keeps a key from being sold to two orders at the same time.
+			$updated = $wpdb->query(
+					"UPDATE {$table} SET {$set} " . $wpdb->prepare('WHERE id = %d AND status = %d', $license->getId(), LicenseStatus::ACTIVE)
+			);
+
+			if ($updated === 1) {
+				$soldAmount++;
+			}
 		}
 	}
 
@@ -432,8 +495,11 @@ class Controller extends AbstractIntegrationController implements IntegrationCon
 
 		check_ajax_referer('lmfwc_dropdown_search', 'security');
 
+		if (!current_user_can('manage_woocommerce')) {
+			wp_die(-1, 403);
+		}
 
-		$type = (string)wc_clean(wp_unslash($_POST['type']));
+		$type = isset($_POST['type']) ? (string)wc_clean(wp_unslash($_POST['type'])) : '';
 		$page = 1;
 		$limit = 10;
 		$results = array();
@@ -499,6 +565,18 @@ class Controller extends AbstractIntegrationController implements IntegrationCon
 			}
 
 
+			// Search for a specific license
+			elseif ($type === 'license') {
+				$license = LicenseResourceRepository::instance()->find(intval($term));
+
+				if ($license) {
+					$results[] = array(
+							'id' => $license->getId(),
+							'text' => sprintf('#%d', $license->getId())
+					);
+				}
+			}
+
 			// Search for a specific user
 			elseif ($type === 'user') {
 				$users = new WP_User_Query(
@@ -556,6 +634,20 @@ class Controller extends AbstractIntegrationController implements IntegrationCon
 					$results[] = array(
 							'id' => $order->get_id(),
 							'text' => $text
+					);
+				}
+			}
+			// Search for a license by its key
+			elseif ($type === 'license') {
+				$more = false;
+				$license = LicenseResourceRepository::instance()->findBy(
+						array('hash' => apply_filters('lmfwc_hash', $term))
+				);
+
+				if ($license) {
+					$results[] = array(
+							'id' => $license->getId(),
+							'text' => sprintf('#%d', $license->getId())
 					);
 				}
 			}
@@ -655,23 +747,17 @@ class Controller extends AbstractIntegrationController implements IntegrationCon
 	private function searchProducts($term, $limit, $offset) {
 		global $wpdb;
 
-		$sql = "
-            SELECT
-                DISTINCT (posts.ID)
-            FROM
-                $wpdb->posts as posts
-            INNER JOIN
-                $wpdb->postmeta as meta
-                    ON 1=1
-                    AND posts.ID = meta.post_id
-            WHERE
-                1=1
-                AND posts.post_title LIKE '%$term%'
+		$sql = $wpdb->prepare(
+				"SELECT DISTINCT (posts.ID)
+            FROM $wpdb->posts as posts
+            WHERE posts.post_title LIKE %s
                 AND (posts.post_type = 'product' OR posts.post_type = 'product_variation')
             ORDER BY posts.ID DESC
-            LIMIT $limit
-            OFFSET $offset
-        ";
+            LIMIT %d OFFSET %d",
+				'%' . $wpdb->esc_like($term) . '%',
+				$limit,
+				$offset
+		);
 
 		return $wpdb->get_col($sql);
 	}

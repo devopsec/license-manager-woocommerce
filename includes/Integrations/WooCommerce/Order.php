@@ -66,6 +66,27 @@ class Order
      */
     public function generateOrderLicenses($orderId)
     {
+        $orderId = absint($orderId);
+
+        // Only one request at a time issues the license keys of an order.
+        if (!$orderId || !$this->acquireOrderLock($orderId)) {
+            return;
+        }
+
+        try {
+            $this->issueOrderLicenses($orderId);
+        } finally {
+            $this->releaseOrderLock($orderId);
+        }
+    }
+
+    /**
+     * Issues the license keys an order is still entitled to.
+     *
+     * @param int $orderId
+     */
+    private function issueOrderLicenses($orderId)
+    {
         /** @var WC_Order $order */
         $order = wc_get_order($orderId);
 
@@ -74,18 +95,25 @@ class Order
             return;
         }
 
+        // Another request may have finished the order while this one waited for the lock.
+        $order->read_meta_data(true);
+
         // Keys have already been generated for this order.
         if ($order->get_meta('lmfwc_order_complete')) {
             return;
         }
+
+        $issuedKeys = array();
+        $processed  = false;
+        $complete   = true;
 
         /** @var WC_Order_Item $orderItem */
         foreach ($order->get_items() as $orderItem) {
             /** @var WC_Product $product */
             $product = $orderItem->get_product();
 
-            // Skip this product because it's not a licensed product.
-            if (! $product->get_meta( 'lmfwc_licensed_product', true)) {
+            // Skip this product because it no longer exists or is not a licensed product.
+            if (!$product instanceof WC_Product || !$product->get_meta('lmfwc_licensed_product', true)) {
                 continue;
             }
 
@@ -96,6 +124,8 @@ class Order
             if (!$useStock && !$useGenerator) {
                 continue;
             }
+
+            $processed = true;
 
             $deliveredQuantity = absint(
                $product->get_meta( 
@@ -112,6 +142,15 @@ class Order
             // Set the needed delivery amount
             $neededAmount = absint($orderItem->get_quantity()) * $deliveredQuantity;
 
+            // Keys issued by an earlier, interrupted run are not issued again.
+            if (!array_key_exists($product->get_id(), $issuedKeys)) {
+                $issuedKeys[$product->get_id()] = $this->countOrderLicenses($orderId, $product->get_id());
+            }
+
+            $issuedAmount = min($neededAmount, $issuedKeys[$product->get_id()]);
+            $neededAmount -= $issuedAmount;
+            $issuedKeys[$product->get_id()] -= $issuedAmount;
+
             // License keys renewed in place do not have to be issued again.
             $renewedAmount = (int)apply_filters('lmfwc_renew_order_item_licenses', 0, $order, $orderItem, $neededAmount);
             $neededAmount -= min($neededAmount, max(0, $renewedAmount));
@@ -127,11 +166,9 @@ class Order
                     )
                 );
 
-                // Retrieve the current stock amount
-                $availableStock = count($licenseKeys);
+                if ($licenseKeys) {
+                    $soldBefore = $this->countOrderLicenses($orderId, $product->get_id());
 
-                // There are enough keys.
-                if ($neededAmount <= $availableStock) {
                     // Set the retrieved license keys as "SOLD".
                     apply_filters(
                         'lmfwc_sell_imported_license_keys',
@@ -139,49 +176,14 @@ class Order
                         $orderId,
                         $neededAmount
                     );
-                }
 
-                // There are not enough keys.
-                else {
-                    // Set the available license keys as "SOLD".
-                    apply_filters(
-                        'lmfwc_sell_imported_license_keys',
-                        $licenseKeys,
-                        $orderId,
-                        $availableStock
-                    );
-
-                    // The "use generator" option is active, generate them
-                    if ($useGenerator) {
-                        $amountToGenerate = $neededAmount - $availableStock;
-                        $generatorId = $product->get_meta( 
-                            'lmfwc_licensed_product_assigned_generator',
-                            true
-                        );
-
-                        // Retrieve the generator from the database and set up the args.
-                        /** @var GeneratorResourceModel $generator */
-                        $generator = GeneratorResourceRepository::instance()->find($generatorId);
-
-                        $licenses = apply_filters('lmfwc_generate_license_keys', $amountToGenerate, $generator);
-
-                        // Save the license keys.
-                        apply_filters(
-                            'lmfwc_insert_generated_license_keys',
-                            $orderId,
-                            $product->get_id(),
-                            $licenses,
-                            LicenseStatus::SOLD,
-                            $generator
-                        );
-
-                        // TODO: Create a backorder
-                    }
+                    $soldAmount = $this->countOrderLicenses($orderId, $product->get_id()) - $soldBefore;
+                    $neededAmount -= min($neededAmount, max(0, $soldAmount));
                 }
             }
 
-            // Sell license keys through the active generator
-            else if ($neededAmount > 0 && !$useStock && $useGenerator) {
+            // Generate the license keys the stock could not provide, or all of them.
+            if ($neededAmount > 0 && $useGenerator) {
                 $generatorId = $product->get_meta( 
                     'lmfwc_licensed_product_assigned_generator',
                     true
@@ -191,50 +193,145 @@ class Order
                 /** @var GeneratorResourceModel $generator */
                 $generator = GeneratorResourceRepository::instance()->find($generatorId);
 
-                // The assigned generator no longer exists
-                if (!$generator) {
-                    continue;
+                if ($generator) {
+                    $licenses = apply_filters('lmfwc_generate_license_keys', $neededAmount, $generator);
+
+                    // Save the license keys.
+                    apply_filters(
+                        'lmfwc_insert_generated_license_keys',
+                        $orderId,
+                        $product->get_id(),
+                        $licenses,
+                        LicenseStatus::SOLD,
+                        $generator
+                    );
+
+                    $neededAmount = 0;
                 }
-
-                $licenses = apply_filters('lmfwc_generate_license_keys', $neededAmount, $generator);
-
-                // Save the license keys.
-                apply_filters(
-                    'lmfwc_insert_generated_license_keys',
-                    $orderId,
-                    $product->get_id(),
-                    $licenses,
-                    LicenseStatus::SOLD,
-                    $generator
-                );
             }
 
-            // Set the order as complete.
-            $order->update_meta_data( 'lmfwc_order_complete', 1);
-            $order->save();
-            // Set status to delivered if the setting is on.
-            if (Settings::get('lmfwc_auto_delivery' , Settings::SECTION_WOOCOMMERCE)) {
-                LicenseResourceRepository::instance()->updateBy(
-                    array('order_id' => $orderId),
-                    array('status' => LicenseStatus::DELIVERED)
+            if ($neededAmount > 0) {
+                $complete = false;
+
+                $order->add_order_note(
+                    sprintf(
+                        /* translators: 1: number of license keys, 2: product name */
+                        __('%1$d license key(s) could not be issued for "%2$s": the stock is empty or the assigned generator no longer exists.', 'license-manager-for-woocommerce'),
+                        $neededAmount,
+                        $product->get_name()
+                    )
                 );
             }
+        }
 
-            $orderedLicenseKeys = LicenseResourceRepository::instance()->findAllBy(
-                array(
-                    'order_id' => $orderId
-                )
-            );
+        if (!$processed) {
+            return;
+        }
 
-            /** Plugin event, Type: post, Name: order_license_keys */
-            do_action(
-                'lmfwc_event_post_order_license_keys',
-                array(
-                    'orderId'  => $orderId,
-                    'licenses' => $orderedLicenseKeys
-                )
+        // An incomplete order is processed again by the next status change that delivers license keys.
+        $order = wc_get_order($orderId);
+
+        if ($complete) {
+            $order->update_meta_data('lmfwc_order_complete', 1);
+        } else {
+            $order->delete_meta_data('lmfwc_order_complete');
+        }
+
+        $order->save();
+
+        // Set status to delivered if the setting is on.
+        if (Settings::get('lmfwc_auto_delivery' , Settings::SECTION_WOOCOMMERCE)) {
+            LicenseResourceRepository::instance()->updateBy(
+                array('order_id' => $orderId),
+                array('status' => LicenseStatus::DELIVERED)
             );
         }
+
+        $orderedLicenseKeys = LicenseResourceRepository::instance()->findAllBy(
+            array(
+                'order_id' => $orderId
+            )
+        );
+
+        /** Plugin event, Type: post, Name: order_license_keys */
+        do_action(
+            'lmfwc_event_post_order_license_keys',
+            array(
+                'orderId'  => $orderId,
+                'licenses' => $orderedLicenseKeys
+            )
+        );
+    }
+
+    /**
+     * Counts the license keys an order holds for a product.
+     *
+     * @param int $orderId
+     * @param int $productId
+     *
+     * @return int
+     */
+    private function countOrderLicenses($orderId, $productId)
+    {
+        return (int)LicenseResourceRepository::instance()->countBy(
+            array(
+                'order_id'   => absint($orderId),
+                'product_id' => absint($productId)
+            )
+        );
+    }
+
+    /**
+     * Builds the name of the database lock which guards the license keys of an order.
+     *
+     * @param int $orderId
+     *
+     * @return string
+     */
+    private function getOrderLockName($orderId)
+    {
+        global $wpdb;
+
+        return 'lmfwc_order_' . substr(md5(DB_NAME . $wpdb->prefix), 0, 12) . '_' . absint($orderId);
+    }
+
+    /**
+     * Waits for the database lock of an order.
+     *
+     * @param int $orderId
+     *
+     * @return bool False if another request still holds the lock after the timeout
+     */
+    private function acquireOrderLock($orderId)
+    {
+        global $wpdb;
+
+        /**
+         * Filters the number of seconds a request waits for another request which issues the license keys of the
+         * same order.
+         *
+         * @param int $timeout
+         * @param int $orderId
+         */
+        $timeout = max(0, (int)apply_filters('lmfwc_order_lock_timeout', 10, $orderId));
+        $result  = $wpdb->get_var(
+            $wpdb->prepare('SELECT GET_LOCK(%s, %d)', $this->getOrderLockName($orderId), $timeout)
+        );
+
+        // NULL means the database could not attempt the lock: issue the keys rather than none at all.
+        return $result === null || (int)$result === 1;
+    }
+
+    /**
+     * Releases the database lock of an order.
+     *
+     * @param int $orderId
+     */
+    private function releaseOrderLock($orderId)
+    {
+        global $wpdb;
+
+        $wpdb->query($wpdb->prepare('SELECT RELEASE_LOCK(%s)', $this->getOrderLockName($orderId)));
     }
 
     /**
