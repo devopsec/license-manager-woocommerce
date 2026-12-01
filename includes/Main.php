@@ -90,11 +90,15 @@ final class Main extends Singleton
         // Select2
         wp_register_style(
             'lmfwc_select2_cdn',
-            'https://cdnjs.cloudflare.com/ajax/libs/select2/4.0.6-rc.0/css/select2.min.css'
+            LMFWC_ASSETS_URL . 'vendor/select2/select2.min.css',
+            array(),
+            '4.0.6-rc.0'
         );
         wp_register_script(
             'lmfwc_select2_cdn',
-            'https://cdnjs.cloudflare.com/ajax/libs/select2/4.0.6-rc.0/js/select2.min.js'
+            LMFWC_ASSETS_URL . 'vendor/select2/select2.min.js',
+            array('jquery'),
+            '4.0.6-rc.0'
         );
         wp_register_style(
             'lmfwc_select2',
@@ -133,7 +137,7 @@ final class Main extends Singleton
         // jQuery UI
         wp_register_style(
             'lmfwc-jquery-ui-datepicker',
-            'https://code.jquery.com/ui/1.12.1/themes/base/jquery-ui.css',
+            LMFWC_ASSETS_URL . 'vendor/jquery-ui/jquery-ui.css',
             array(),
             '1.12.1'
         );
